@@ -1938,7 +1938,7 @@ function annualSummaryHtml(year,reports){
  return '<div class="report-sheet report-finalized annual-report">'+
  '<div class="report-toolbar"><button id="closeReport">Close</button><button id="previewPdfReport">Generate PDF Preview</button><button id="shareReport">Share PDF</button><button id="printReport" class="primary">Print / Save PDF</button></div>'+
  '<section class="report-cover-page annual-cover">'+
- '<div class="report-cover-brand"><img src="gfd-patch.jpg" alt="Gladstone Fire Department patch"><div class="report-cover-dept">GLADSTONE FIRE DEPARTMENT</div></div>'+
+ '<div class="report-cover-brand"><img src="gfd-patch.png" alt="Gladstone Fire Department patch"><div class="report-cover-dept">GLADSTONE FIRE DEPARTMENT</div></div>'+
  '<div class="report-cover-main"><div class="report-cover-kicker">YEAR-END CONTROLLED-SUBSTANCE REVIEW</div><h1>Narcotic Inventory / Audit<br>Annual Summary</h1><div class="report-cover-month">'+year+'</div></div>'+
  '<div class="report-cover-meta"><div><span>Monthly reports included</span><strong>'+reports.length+'</strong></div><div><span>First audit</span><strong>'+esc(reportShareDate(first?.auditDate||first?.finalizedAt)||'—')+'</strong></div><div><span>Last audit</span><strong>'+esc(reportShareDate(last?.auditDate||last?.finalizedAt)||'—')+'</strong></div><div><span>Generated</span><strong>'+esc(formatDisplayDate(new Date()))+'</strong></div></div>'+
  '<div class="report-cover-footer">Gladstone Fire Department · Year-End Narcotic Inventory / Audit Summary</div></section>'+
@@ -2038,7 +2038,7 @@ function monthlySummaryHtml(key,report,multipleCount=1){
  return '<div class="report-sheet report-finalized annual-report monthly-summary-report">'+
  '<div class="report-toolbar"><button id="closeReport">Close</button><button id="previewPdfReport">Generate PDF Preview</button><button id="shareReport">Share PDF</button><button id="printReport" class="primary">Print / Save PDF</button></div>'+
  '<section class="report-cover-page annual-cover">'+
- '<div class="report-cover-brand"><img src="gfd-patch.jpg" alt="Gladstone Fire Department patch"><div class="report-cover-dept">GLADSTONE FIRE DEPARTMENT</div></div>'+
+ '<div class="report-cover-brand"><img src="gfd-patch.png" alt="Gladstone Fire Department patch"><div class="report-cover-dept">GLADSTONE FIRE DEPARTMENT</div></div>'+
  '<div class="report-cover-main"><div class="report-cover-kicker">MONTHLY CONTROLLED-SUBSTANCE REVIEW</div><h1>Narcotic Inventory / Audit<br>Monthly Summary</h1><div class="report-cover-month">'+esc(title)+'</div></div>'+
  '<div class="report-cover-meta"><div><span>Audit date</span><strong>'+esc(reportShareDate(report.auditDate||report.finalizedAt)||'—')+'</strong></div>'+
  '<div><span>Audit period</span><strong>'+esc(reportShareDate(report.dateRangeStart)||'—')+' – '+esc(reportShareDate(report.dateRangeEnd)||'—')+'</strong></div>'+
@@ -2925,7 +2925,7 @@ function reportCoverPageHtml(r){
  const finalized=reportShareDate(r.finalizedAt||r.auditDate);
  const auditor=r.attestationName||r.auditorName||'';
  return '<section class="report-cover-page">'+
-   '<div class="report-cover-brand"><img src="gfd-patch.jpg" alt="Gladstone Fire Department patch">'+
+   '<div class="report-cover-brand"><img src="gfd-patch.png" alt="Gladstone Fire Department patch">'+
    '<div class="report-cover-dept">GLADSTONE FIRE DEPARTMENT</div></div>'+
    '<div class="report-cover-main"><div class="report-cover-kicker">CONTROLLED-SUBSTANCE AUDIT</div>'+
    '<h1>Narcotic Inventory / Audit Report</h1>'+
@@ -3167,7 +3167,7 @@ function newReportSummaryHtml(r){
 }
 
 function reportHtml(r){
- const logo='gfd-patch.jpg';
+ const logo='gfd-patch.png';
  const signedImages=LOCS.reduce((total,loc)=>{
    const site=r.signatures?.[loc]||{};
    return total+Number(Boolean(site.signature))+Number(Boolean(site.witnessSignature));
@@ -3666,7 +3666,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  if(active?.auditId){await put('meta',{id:'activeAudit',auditId:'',updatedAt:nowISO()});activeAuditId=null;await renderAudits()}
  if('serviceWorker'in navigator){
   try{
-    const reg=await navigator.serviceWorker.register('./sw.js?v=20261018-251',{updateViaCache:'none'});
+    const reg=await navigator.serviceWorker.register('./sw.js?v=20261203-252',{updateViaCache:'none'});
     await reg.update();
     let reloading=false;
     navigator.serviceWorker.addEventListener('controllerchange',()=>{

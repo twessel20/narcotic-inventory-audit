@@ -111,7 +111,7 @@ async function generateVectorAuditPacketPdf(preview,title='Narcotic Inventory Au
   }
   const patch=await imageFromSrc(sheet.querySelector('.report-top img')?.src ||
     coverEl?.querySelector('.report-cover-brand img')?.src ||
-    new URL('gfd-patch.jpg',document.baseURI).href);
+    new URL('gfd-patch.png',document.baseURI).href);
   if(!patch)throw new Error('The Gladstone Fire Department patch is unavailable.');
   const signatureCache=new Map();
   async function signatureFor(element){

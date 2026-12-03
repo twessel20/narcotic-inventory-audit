@@ -9,22 +9,10 @@
   "description": "Controlled-substance inventory and monthly audit PWA",
   "icons": [
     {
-      "src": "./icons/icon-192.png?v=226",
-      "sizes": "192x192",
+      "src": "./gfd-patch.png",
+      "sizes": "1278x1230",
       "type": "image/png",
       "purpose": "any"
-    },
-    {
-      "src": "./icons/icon-512.png?v=226",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "./icons/icon-maskable-512.png?v=226",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
     }
   ]
 }
