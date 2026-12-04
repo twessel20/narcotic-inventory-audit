@@ -8348,3 +8348,19 @@ body.report-open{overflow:hidden}
  #txDialog .dialog-actions:has(#saveTxDraftBtn:not([hidden])){grid-template-columns:repeat(3,minmax(0,1fr))}
  #txDialog .dialog-actions button{min-width:0}
 }
+
+/* v255: keep transaction controls inside their own grid cells. */
+#txDialog .tx-med-row label,#txDialog .auditor-id-grid label{
+ display:grid;grid-template-columns:minmax(0,1fr)!important;min-width:0!important;width:100%!important;
+}
+#txDialog .tx-med-row input,#txDialog .tx-med-row select,#txDialog .auditor-id-grid input{
+ box-sizing:border-box!important;min-width:0!important;width:100%!important;max-width:100%!important;margin-inline:0!important;
+}
+#txDialog .tx-med-row{grid-template-columns:minmax(0,1fr) minmax(0,100px) max-content!important;align-items:end}
+#txDialog .tx-signature-person .auditor-id-grid{display:grid;grid-template-columns:minmax(0,1fr)!important;gap:8px;width:100%;min-width:0}
+#txDialog .tx-signature-person .signature-label-row{display:flex;flex-direction:column;align-items:stretch;gap:8px}
+#txDialog .tx-signature-person .signature-label-row .button-row{display:flex;flex-wrap:wrap;gap:8px;width:100%;min-width:0}
+@media(max-width:700px){
+ #txDialog .tx-med-row{grid-template-columns:minmax(0,1fr) minmax(0,86px)!important}
+ #txDialog .tx-med-row .remove-tx-med{grid-column:1/-1}
+}
