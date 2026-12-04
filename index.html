@@ -12,7 +12,7 @@
   
   
   
-  <link rel="stylesheet" href="styles.css?v=20261203-252">
+  <link rel="stylesheet" href="styles.css?v=20261204-253">
 <link rel="icon" type="image/png" href="gfd-patch.png"><link rel="apple-touch-icon" href="gfd-patch.png"></head>
 <body>
   <header class="app-header">
@@ -53,6 +53,10 @@
         <div id="activeTotals"></div>
       </div>
       <div id="inventoryGrid" class="location-grid"></div>
+      <section class="card totals-card" aria-labelledby="expirationHeading">
+        <h3 id="expirationHeading">Expiration tracker</h3>
+        <div id="expirationTracker"></div>
+      </section>
     </section>
 
     <section id="activity" class="tab-panel">
@@ -198,6 +202,7 @@
           <textarea id="auditFindingNote" rows="4" placeholder="Describe the damage and disposition. If no physical vial remains, document exactly what happened to it."></textarea>
         </label>
 
+        <div class="wide" id="auditFindingVials"></div>
         <div class="wide audit-finding-impact-card">
           <span class="kicker">INVENTORY EFFECT</span>
           <div id="auditFindingImpact"></div>
@@ -246,6 +251,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="packet-pdf.js?v=20261203-252"></script>
-  <script src="app.js?v=20261203-252"></script>
+  <script src="app.js?v=20261204-253"></script>
 </body>
 </html>

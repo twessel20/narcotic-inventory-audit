@@ -358,11 +358,43 @@ function monthValueToText(v=''){
  return names[i]?names[i]+' '+m[1]:'';
 }
 
+function vialRows(record,loc,med){
+ return record?.vials?.[loc]?.[med]||[];
+}
+function vialEntry(v={}){
+ return '<div class="audit-vial-entry"><label>Lot number<input data-vial-lot maxlength="100" value="'+esc(v.lot||'')+'"></label>'+
+ '<label>Expiration date<input data-vial-exp type="date" value="'+esc(v.expiration||'')+'"></label>'+
+ '<button type="button" data-remove-vial>Remove vial</button></div>';
+}
+function vialEntries(record){
+ return LOCS.flatMap(loc=>MEDS.flatMap(med=>vialRows(record,loc,med).map(v=>({...v,loc,med}))));
+}
+function vialReport(record){
+ const rows=vialEntries(record);
+ return rows.length?'<section class="report-vial-register"><h2>Vial lot and expiration register</h2><table class="report-table"><thead><tr><th>Location</th><th>Medication</th><th>Lot</th><th>Expiration</th></tr></thead><tbody>'+
+ rows.map(v=>'<tr><td>'+esc(v.loc)+'</td><td>'+medicationDisplayHtml(v.med)+'</td><td>'+esc(v.lot)+'</td><td>'+esc(formatDisplayDate(v.expiration))+'</td></tr>').join('')+'</tbody></table></section>':'';
+}
+function renderExpirationTracker(audit,auditDate){
+ const host=document.getElementById('expirationTracker');
+ if(!host)return;
+ const now=new Date(), soon=new Date(now);
+ soon.setDate(soon.getDate()+30);
+ const key=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+ const groups=new Map();
+ for(const v of vialEntries(audit).filter(v=>v.expiration&&v.lot).sort((a,b)=>a.expiration.localeCompare(b.expiration))){
+   const k=JSON.stringify([v.loc,v.med,v.lot,v.expiration]);
+   if(groups.has(k))groups.get(k).qty++;
+   else groups.set(k,{...v,qty:1});
+ }
+ host.innerHTML='<p class="meta">'+(auditDate?'As recorded in the finalized '+esc(auditDate)+' audit. Later transactions are not reflected here. Verify the vial label and location.':'No finalized physical audit on file.')+'</p>'+
+ (groups.size?'<ul class="expiration-list">'+[...groups.values()].map(v=>'<li><strong>'+esc(v.expiration<key(now)?'Past expiration date':v.expiration===key(now)?'Expires today':v.expiration<=key(soon)?'Due within 30 days':'Later')+'</strong> · '+esc(v.loc)+' · '+medicationDisplayHtml(v.med)+' · '+v.qty+' vial(s) · Lot '+esc(v.lot)+' · '+esc(formatDisplayDate(v.expiration))+'</li>').join('')+'</ul>':'<p>No vial lot and expiration details recorded in the latest audit.</p>');
+}
 async function renderInventory(){
  const grid=document.getElementById('inventoryGrid'),totals=document.getElementById('activeTotals');
  if(!grid||!totals)return;
  const {balances:b,lastAudit,adjustedTransactions}=await inventorySnapshot();
  const lastAuditDate=lastAudit?formatDisplayDate(lastAudit.auditDate||lastAudit.finalizedAt||lastAudit.createdAt):'';
+ renderExpirationTracker(lastAudit,lastAuditDate);
  const basisText=lastAuditDate
    ?'Baseline: physical counts from the finalized '+lastAuditDate+' audit.'+
      (adjustedTransactions?' Adjusted by '+adjustedTransactions+' submitted inventory transaction'+(adjustedTransactions===1?'':'s')+' after that audit.':' No later inventory transactions are recorded.')+
@@ -701,7 +733,10 @@ function unitAuditSection(a,loc,index){
      '<div class="unit-med-actions"><button type="button" data-confirm-count data-loc="'+l+'" data-med="'+med+'" '+(locked?'hidden':'')+'>Confirm Count</button>'+
      '<button type="button" data-edit-count data-loc="'+l+'" data-med="'+med+'" '+(!locked?'hidden':'')+'>Edit Count</button>'+
      '<span class="count-confirmed-status" data-count-confirmed="'+l+'|'+med+'" '+(!locked?'hidden':'')+'>✓ Count saved</span>'+
-     issue+'<button type="button" class="audit-incident-btn" data-audit-incident data-loc="'+l+'" data-med="'+med+'">Discrepancy / incident</button></div></div>';
+     issue+'<button type="button" class="audit-incident-btn" data-audit-incident data-loc="'+l+'" data-med="'+med+'">Discrepancy / incident</button></div>'+
+     '<details class="audit-vial-register" data-vial-loc="'+l+'" data-vial-med="'+med+'"><summary>Vial lot numbers and expiration dates</summary>'+
+     '<p class="meta">Add one row per physical vial. Confirm Count checks that the rows match the entered count.</p>'+
+     '<div data-vial-rows>'+vialRows(a,loc,m).map(vialEntry).join('')+'</div><button type="button" data-add-vial>Add vial</button> <button type="button" data-use-vial-count>Use vial row count</button></details></div>';
  }).join('');
  return '<section class="audit-card unit-audit-card compact-unit" data-unit-section="'+esc(loc)+'">'+
  '<details class="audit-site-details" data-site-loc="'+esc(loc)+'" open>'+
@@ -1299,11 +1334,37 @@ async function editAudit(id){
    if(edit)edit.hidden=!locked;
    if(status)status.hidden=!locked;
  };
+ const register=(loc,med)=>document.querySelector('[data-vial-loc="'+CSS.escape(loc)+'"][data-vial-med="'+CSS.escape(med)+'"]');
+ for(const box of document.querySelectorAll('[data-vial-loc]')){
+   const loc=box.dataset.vialLoc,med=box.dataset.vialMed,rows=box.querySelector('[data-vial-rows]');
+   const changed=()=>{setCountLocked(loc,med,false);updateAuditRouteProgress();scheduleAuditAutosave(a.id);};
+   box.addEventListener('input',changed);
+   box.addEventListener('click',e=>{
+     if(e.target.closest('[data-add-vial]')){
+       rows.insertAdjacentHTML('beforeend',vialEntry());
+       rows.lastElementChild.querySelector('input').focus();
+     }else if(e.target.closest('[data-remove-vial]')){
+       e.target.closest('.audit-vial-entry').remove();
+     }else if(e.target.closest('[data-use-vial-count]')){
+       findCountInput(loc,med).value=String(rows.children.length);
+       updateAuditPhysicalTotals();
+     }else return;
+     changed();
+   });
+ }
+ function vialCountError(loc,med,count){
+   const rows=[...register(loc,med).querySelectorAll('.audit-vial-entry')];
+   if(rows.length!==Number(count))return 'Enter one vial row per physical vial for '+med+' at '+loc+'.';
+   if(rows.some(row=>!row.querySelector('[data-vial-lot]').value.trim()||!row.querySelector('[data-vial-exp]').value))return 'Enter the lot number and expiration date for every '+med+' vial at '+loc+'.';
+   return '';
+ }
  document.querySelectorAll('[data-confirm-count]').forEach(button=>button.onclick=()=>{
    const loc=button.dataset.loc,med=button.dataset.med;
    const input=findCountInput(loc,med),val=input?.value;
    if(val===''||val===undefined||!Number.isInteger(Number(val))||Number(val)<0)
      return alert('Enter a valid whole-vial physical count before confirming.');
+   const error=vialCountError(loc,med,val);
+   if(error){register(loc,med).open=true;return alert(error);}
    a.countConfirmations??={};
    a.countConfirmations[loc]??={};
    a.countConfirmations[loc][med]={value:Number(val),confirmedAt:nowISO(),confirmedBy:cloudSession?.user?.email||''};
@@ -1332,6 +1393,10 @@ async function editAudit(id){
    if(findingRetained)findingRetained.value='yes';
    if(findingQty)findingQty.value='1';
    if(findingNote)findingNote.value='';
+   const findingVials=document.getElementById('auditFindingVials');
+   collectAuditFromUI(a);
+   const rows=vialRows(a,loc,med);
+   findingVials.innerHTML=rows.length?'<p>Select the recorded vials affected by this finding.</p>'+rows.map((v,i)=>'<label class="finding-vial-option"><input type="checkbox" data-finding-vial="'+i+'"><span>Vial '+(i+1)+' · Lot '+esc(v.lot||'not entered')+' · '+esc(v.expiration||'date not entered')+'</span></label>').join(''):'';
    updateFindingDialog();
    findingDialog.showModal();
  });
@@ -1357,6 +1422,16 @@ async function editAudit(id){
    const available=Number(sourceInput.value);
    const expiredAvailable=Number(expiredInput.value);
    if(qty>available)return alert('Quantity exceeds the current '+loc+' audit count for '+med+'.');
+   const sourceRows=register(loc,med).querySelector('[data-vial-rows]');
+   const selected=new Set([...findingDialog.querySelectorAll('[data-finding-vial]:checked')].map(el=>Number(el.dataset.findingVial)));
+   if(sourceRows.children.length&&(selected.size>qty||qty-selected.size>available-sourceRows.children.length))
+     return alert('Select the recorded vials affected by this finding. The selection must account for the quantity entered.');
+   const movedVials=vialRows(a,loc,med).filter((_,i)=>selected.has(i));
+   [...sourceRows.children].forEach((row,i)=>{
+     if(!selected.has(i))return;
+     if(physicalRetained)register('Expired',med).querySelector('[data-vial-rows]').append(row);
+     else row.remove();
+   });
 
    sourceInput.value=String(available-qty);
    if(physicalRetained)expiredInput.value=String(expiredAvailable+qty);
@@ -1377,6 +1452,7 @@ async function editAudit(id){
      physicalRetained,
      medication:med,
      quantity:qty,
+     vials:movedVials,
      note,
      recordedAt:nowISO(),
      recordedBy:a.auditorName||''
@@ -1656,6 +1732,15 @@ function collectAuditFromUI(a){
  a.dateRangeEnd=document.getElementById('auditEnd').value;
  a.usageSummary=document.getElementById('usageSummary').value;
  a.notes=document.getElementById('auditNotes').value;
+ a.vials={};
+ document.querySelectorAll('[data-vial-loc]').forEach(box=>{
+   const {vialLoc:loc,vialMed:med}=box.dataset;
+   a.vials[loc]??={};
+   a.vials[loc][med]=[...box.querySelectorAll('.audit-vial-entry')].map(row=>({
+     lot:row.querySelector('[data-vial-lot]').value.trim(),
+     expiration:row.querySelector('[data-vial-exp]').value
+   }));
+ });
  document.querySelectorAll('[data-count-loc]').forEach(input=>{
    const loc=input.dataset.countLoc,med=input.dataset.countMed;
    a.counts??={};a.counts[loc]??={};
@@ -1778,6 +1863,9 @@ async function saveAuditFromUI(id,finalize){
        const count=a.counts?.[loc]?.[med];
        if(count===null||count===undefined||count==='')return alert('Enter the physical count for '+med+' at '+loc+' before finalizing.');
        if(!Number.isInteger(Number(count))||Number(count)<0)return alert('Enter a whole-vial physical count of zero or greater for '+med+' at '+loc+'.');
+       const vials=vialRows(a,loc,med);
+       if(vials.length!==Number(count)||vials.some(v=>!v.lot||!v.expiration))
+         return alert('Record the lot number and expiration date for each physical '+med+' vial at '+loc+' before finalizing.');
      }
    }
    for(const loc of LOCS)for(const med of MEDS){
@@ -2467,6 +2555,7 @@ async function generateRenderedReportPdf(preview,title='Narcotic Inventory Audit
    const attestation=clone.querySelector('.report-attestation');
    const notes=clone.querySelector('.report-notes');
    const incidents=clone.querySelector('.report-incidents');
+   const vialRegister=clone.querySelector('.report-vial-register');
    const finalRecordFooter=clone.querySelector('.report-footer');
 
    clearPdfBreaks(cover);
@@ -2583,6 +2672,15 @@ async function generateRenderedReportPdf(preview,title='Narcotic Inventory Audit
      addCertPage('Expired',[expiredIntro]);
    }
 
+   if(vialRegister){
+     const rows=[...vialRegister.querySelectorAll('tbody tr')];
+     for(let i=0;i<rows.length;i+=18){
+       const part=vialRegister.cloneNode(true);
+       part.querySelector('tbody').replaceChildren(...rows.slice(i,i+18).map(row=>row.cloneNode(true)));
+       removeOwnHeading(part);
+       pages.push(makePage('Vial lot and expiration register','pdf-vial-register-page',[part]));
+     }
+   }
    if(notes||incidents||finalRecordFooter){
      removeOwnHeading(incidents);
      removeOwnHeading(notes);
@@ -3212,6 +3310,7 @@ function reportHtml(r){
  '<hr class="report-blue-rule">'+
  reportingMonthCorrectionHtml(r)+
  newReportSummaryHtml(r)+
+ vialReport(r)+
  (amendment?'<section class="report-amendment"><h2>Amended inventory record — correction history</h2><p>The table below includes these corrections. Signatures were recorded before these amendments and certify the original record, not the corrected entries.</p>'+amendment+'</section>':'')+
  '<section><h2>Inventory comparison</h2><table class="report-table report-inventory"><thead><tr><th>Medication</th>'+LOCS.map(l=>'<th>'+esc(l)+'<small>Last / Current</small></th>').join('')+'<th>Active total</th></tr></thead><tbody>'+MEDS.map(m=>'<tr><td>'+medicationDisplayHtml(m)+'</td>'+LOCS.map(l=>{const p=r.priorCounts?.[l]?.[m];return '<td>'+(p==null?'—':Number(p))+' / <b>'+Number(r.counts?.[l]?.[m]||0)+'</b></td>'}).join('')+'<td><b>'+activeTotal(m)+'</b></td></tr>').join('')+'</tbody></table></section>'+
  '<section><h2>Breakaway tag record</h2><table class="report-table"><thead><tr><th>Location</th><th>Tag found / removed</th><th>New tag installed</th></tr></thead><tbody>'+tagRows+'</tbody></table></section>'+
@@ -3666,7 +3765,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  if(active?.auditId){await put('meta',{id:'activeAudit',auditId:'',updatedAt:nowISO()});activeAuditId=null;await renderAudits()}
  if('serviceWorker'in navigator){
   try{
-    const reg=await navigator.serviceWorker.register('./sw.js?v=20261203-252',{updateViaCache:'none'});
+    const reg=await navigator.serviceWorker.register('./sw.js?v=20261204-253',{updateViaCache:'none'});
     await reg.update();
     let reloading=false;
     navigator.serviceWorker.addEventListener('controllerchange',()=>{

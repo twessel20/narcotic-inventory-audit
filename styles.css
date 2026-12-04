@@ -6779,6 +6779,38 @@ body.report-open{overflow:hidden}
 }
 
 
+/* Keep audit subforms and date controls inside narrow cards and dialogs. */
+.unit-med-row.compact > .audit-vial-register{
+  grid-column:1/-1;min-width:0;width:100%;padding:8px 0;
+  border-top:1px solid var(--line);overflow-wrap:anywhere;
+}
+.audit-vial-register summary{cursor:pointer;font-weight:700}
+.audit-vial-entry{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;
+  align-items:end;gap:8px;margin:8px 0;
+}
+.audit-vial-entry label{display:grid;gap:4px;min-width:0}
+.audit-vial-entry input{width:100%;max-width:100%;min-width:0}
+.audit-finding-dialog .audit-finding-fields,
+.audit-finding-dialog .audit-finding-choice-grid,
+#auditFindingImpact{grid-template-columns:repeat(2,minmax(0,1fr))}
+.audit-finding-dialog .audit-finding-fields > *,
+.audit-finding-dialog .audit-finding-impact-card > *,
+#auditFindingImpact > *{min-width:0;overflow-wrap:anywhere}
+.audit-finding-dialog select,.audit-finding-dialog textarea{width:100%;max-width:100%;min-width:0}
+#auditFindingVials .finding-vial-option{display:flex;align-items:flex-start;margin:.5rem 0}
+#auditFindingVials .finding-vial-option input[type=checkbox]{width:auto!important;flex:none}
+.expiration-list{padding-inline-start:1.25rem;overflow-wrap:anywhere}
+.expiration-list li{padding:.3rem 0}
+.report-vial-register td{overflow-wrap:anywhere}
+@media(max-width:600px){
+  .audit-vial-entry,.audit-finding-dialog .audit-finding-choice-grid,
+  .audit-finding-dialog .audit-finding-fields,#auditFindingImpact{
+    grid-template-columns:minmax(0,1fr)!important;
+  }
+  .audit-finding-dialog .wide,#auditFindingImpact > p{grid-column:1/-1}
+}
+
 /* v212 final auditor signature controls */
 #clearFinalSignature{
   background:#fff1f0;
