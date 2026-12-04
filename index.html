@@ -12,7 +12,7 @@
   
   
   
-  <link rel="stylesheet" href="styles.css?v=20261204-253">
+  <link rel="stylesheet" href="styles.css?v=20261204-254">
 <link rel="icon" type="image/png" href="gfd-patch.png"><link rel="apple-touch-icon" href="gfd-patch.png"></head>
 <body>
   <header class="app-header">
@@ -42,6 +42,9 @@
         <div class="inventory-primary-actions">
           <button type="button" id="startAuditHomeBtn">Start Audit</button>
           <button class="primary" id="newTxBtn">Record transaction</button>
+          <button type="button" data-tx-start="received">Receive to Safe</button>
+          <button type="button" data-tx-start="expired">Move to Expired</button>
+          <button type="button" data-tx-start="destroyed">Remove expired stock</button>
         </div>
       </div>
       <div class="notice inventory-balance-disclosure">
@@ -115,6 +118,7 @@
         <label>Type<select name="type" required>
           <option value="" selected disabled>Select transaction type</option>
           <option value="received">Received / restock</option>
+          <option value="expired">Move to Expired inventory</option>
           <option value="destroyed">Destroyed / transferred out</option>
           <option value="incident">Discrepancy / incident</option>
         </select></label>
@@ -125,7 +129,7 @@
         
         <div class="wide tx-items-card">
           <div class="tx-items-head">
-            <div><b>Medications in this transaction</b><small>Add every medication covered by this same transaction.</small></div>
+            <div><b>Medications in this transaction</b><small id="txItemHint">Add every medication covered by this same transaction.</small></div>
             <button type="button" id="addTxMedication">Add medication</button>
           </div>
           <div id="txMedicationRows"></div>
@@ -251,6 +255,6 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="packet-pdf.js?v=20261203-252"></script>
-  <script src="app.js?v=20261204-253"></script>
+  <script src="app.js?v=20261204-254"></script>
 </body>
 </html>

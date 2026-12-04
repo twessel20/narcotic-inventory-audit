@@ -264,7 +264,7 @@ async function inventorySnapshot(){
  const result=emptyInventoryBalances();
  if(!lastAudit){
    raw.forEach(r=>{if(result[r.location]&&Object.prototype.hasOwnProperty.call(result[r.location],r.medication))result[r.location][r.medication]=Number(r.quantity||0)});
-   return {balances:result,lastAudit:null,adjustedTransactions:0};
+   return {balances:result,lastAudit:null,adjustedTransactions:0,lots:trackedInventoryLots(null,transactions)};
  }
  for(const loc of LOCS)for(const med of MEDS)result[loc][med]=Number(lastAudit.counts[loc][med]);
  // Use the final certification time when present. Legacy audits without one use the
@@ -286,7 +286,7 @@ async function inventorySnapshot(){
    }
    if(applied)adjustedTransactions++;
  }
- return {balances:result,lastAudit,adjustedTransactions};
+ return {balances:result,lastAudit,adjustedTransactions,lots:trackedInventoryLots(lastAudit,transactions,cutoffMs)};
 }
 async function balances(){return (await inventorySnapshot()).balances}
 async function setBalance(location,medication,quantity){await put('inventory',{id:location+'|'+medication,location,medication,quantity:Number(quantity||0),updatedAt:nowISO()})}
@@ -374,27 +374,53 @@ function vialReport(record){
  return rows.length?'<section class="report-vial-register"><h2>Vial lot and expiration register</h2><table class="report-table"><thead><tr><th>Location</th><th>Medication</th><th>Lot</th><th>Expiration</th></tr></thead><tbody>'+
  rows.map(v=>'<tr><td>'+esc(v.loc)+'</td><td>'+medicationDisplayHtml(v.med)+'</td><td>'+esc(v.lot)+'</td><td>'+esc(formatDisplayDate(v.expiration))+'</td></tr>').join('')+'</tbody></table></section>':'';
 }
-function renderExpirationTracker(audit,auditDate){
+function trackedInventoryLots(audit,transactions,cutoff=-Infinity){
+ const groups=new Map();
+ const update=(loc,med,lot,expiration,delta)=>{
+   if(!lot||!expiration)return;
+   const k=JSON.stringify([loc,med,lot,expiration]),qty=Math.max(0,(groups.get(k)?.qty||0)+delta);
+   if(qty)groups.set(k,{loc,med,lot,expiration,qty});
+   else groups.delete(k);
+ };
+ for(const v of vialEntries(audit))update(v.loc,v.med,v.lot,v.expiration,1);
+ for(const tx of [...transactions].sort((a,b)=>String(a.timestamp||a.createdAt||'').localeCompare(String(b.timestamp||b.createdAt||'')))){
+   if(!recordedInventoryChanges(tx).length||!(Date.parse(tx.timestamp||tx.createdAt)>cutoff))continue;
+   if(Array.isArray(tx.lotItems)&&tx.lotItems.length){
+     for(const v of tx.lotItems){
+       if(tx.type==='received')update('Safe',v.medication,v.lot,v.expiration,v.quantity);
+       if(tx.type==='expired'){
+         update(tx.fromLocation,v.medication,v.lot,v.expiration,-v.quantity);
+         update('Expired',v.medication,v.lot,v.expiration,v.quantity);
+       }
+       if(tx.type==='destroyed')update('Expired',v.medication,v.lot,v.expiration,-v.quantity);
+     }
+   }else{
+     // A legacy reduction without a lot cannot be assigned to a specific vial.
+     for(const change of recordedInventoryChanges(tx)){
+       if(change.change>=0)continue;
+       for(const [k,v] of groups)if(v.loc===change.location&&v.med===change.medication)groups.delete(k);
+     }
+   }
+ }
+ return [...groups.values()].sort((a,b)=>a.expiration.localeCompare(b.expiration));
+}
+function renderExpirationTracker(lots,balances,auditDate){
  const host=document.getElementById('expirationTracker');
  if(!host)return;
  const now=new Date(), soon=new Date(now);
  soon.setDate(soon.getDate()+30);
  const key=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
- const groups=new Map();
- for(const v of vialEntries(audit).filter(v=>v.expiration&&v.lot).sort((a,b)=>a.expiration.localeCompare(b.expiration))){
-   const k=JSON.stringify([v.loc,v.med,v.lot,v.expiration]);
-   if(groups.has(k))groups.get(k).qty++;
-   else groups.set(k,{...v,qty:1});
- }
- host.innerHTML='<p class="meta">'+(auditDate?'As recorded in the finalized '+esc(auditDate)+' audit. Later transactions are not reflected here. Verify the vial label and location.':'No finalized physical audit on file.')+'</p>'+
- (groups.size?'<ul class="expiration-list">'+[...groups.values()].map(v=>'<li><strong>'+esc(v.expiration<key(now)?'Past expiration date':v.expiration===key(now)?'Expires today':v.expiration<=key(soon)?'Due within 30 days':'Later')+'</strong> · '+esc(v.loc)+' · '+medicationDisplayHtml(v.med)+' · '+v.qty+' vial(s) · Lot '+esc(v.lot)+' · '+esc(formatDisplayDate(v.expiration))+'</li>').join('')+'</ul>':'<p>No vial lot and expiration details recorded in the latest audit.</p>');
+ const unknown=LOCS.flatMap(loc=>MEDS.map(med=>Math.max(0,(balances[loc]?.[med]||0)-lots.filter(v=>v.loc===loc&&v.med===med).reduce((n,v)=>n+v.qty,0)))).reduce((a,b)=>a+b,0);
+ host.innerHTML='<p class="meta">'+(auditDate?'Based on the '+esc(auditDate)+' finalized audit and later transactions.':'Based on recorded transactions. No finalized physical audit on file.')+' Verify vial labels before use.</p>'+
+ (unknown?'<p><strong>'+unknown+' vial(s) without verified lot and expiration details.</strong> Reconcile them at the next physical audit.</p>':'')+
+ (lots.length?'<ul class="expiration-list">'+lots.map(v=>'<li><strong>'+esc(v.expiration<key(now)?'Past expiration date':v.expiration===key(now)?'Expires today':v.expiration<=key(soon)?'Due within 30 days':'Later')+'</strong> · '+esc(v.loc)+' · '+medicationDisplayHtml(v.med)+' · '+v.qty+' vial(s) · Lot '+esc(v.lot)+' · '+esc(formatDisplayDate(v.expiration))+'</li>').join('')+'</ul>':'<p>No lot and expiration details on file for current stock.</p>');
 }
 async function renderInventory(){
  const grid=document.getElementById('inventoryGrid'),totals=document.getElementById('activeTotals');
  if(!grid||!totals)return;
- const {balances:b,lastAudit,adjustedTransactions}=await inventorySnapshot();
+ const {balances:b,lastAudit,adjustedTransactions,lots}=await inventorySnapshot();
  const lastAuditDate=lastAudit?formatDisplayDate(lastAudit.auditDate||lastAudit.finalizedAt||lastAudit.createdAt):'';
- renderExpirationTracker(lastAudit,lastAuditDate);
+ renderExpirationTracker(lots,b,lastAuditDate);
  const basisText=lastAuditDate
    ?'Baseline: physical counts from the finalized '+lastAuditDate+' audit.'+
      (adjustedTransactions?' Adjusted by '+adjustedTransactions+' submitted inventory transaction'+(adjustedTransactions===1?'':'s')+' after that audit.':' No later inventory transactions are recorded.')+
@@ -418,7 +444,7 @@ async function renderActivity(){
  document.getElementById('activityList').innerHTML=rows.length?rows.map(r=>{
    const items=Array.isArray(r.items)&&r.items.length?r.items:[{medication:r.medication,quantity:r.quantity}];
    const itemText=items.map(x=>medicationDisplayHtml(x.medication)+' × '+esc(x.quantity)).join(' · ');
-   return '<div class="list-item"><strong>'+esc(r.typeLabel||r.type)+(r.status==='draft'?' · DRAFT':'')+'</strong><div>'+itemText+'</div><div>'+esc(r.sourcePharmacy||r.externalSource||r.incidentSourceLocation||r.fromLocation||'—')+' → '+esc(r.toLocation||'—')+'</div><div class="meta">'+fmtDate(r.timestamp)+(r.recordedBy?' · '+esc(r.recordedBy)+(r.recordedByEmployeeNumber?' #'+esc(r.recordedByEmployeeNumber):''):'')+(r.witness?' · Witness '+esc(r.witness)+(r.witnessEmployeeNumber?' #'+esc(r.witnessEmployeeNumber):''):'')+'</div>'+(r.summary?'<div>'+esc(r.summary)+'</div>':'')+(Array.isArray(r.inventoryImpact)&&r.inventoryImpact.length?'<div class="meta">'+r.inventoryImpact.map(x=>esc(x.location+' · '+x.medication+': '+x.before+' → '+x.after)).join('<br>')+'</div>':'')+(r.notes?'<div>'+esc(r.notes)+'</div>':'')+(r.memoDescription?'<div class="meta"><b>Memo description:</b> '+esc(r.memoDescription)+'</div>':'')+(r.supportingDocument?'<div class="meta"><b>'+esc(r.supportingDocument.documentType||'Supporting PDF')+':</b> '+esc(r.supportingDocument.name||'Attached PDF')+'</div>':'')+(r.destructionReceipt?'<div class="meta"><b>Destruction receipt:</b> '+esc(r.destructionReceipt.name||'Attached PDF')+'</div>':'')+(r.type==='incident'&&r.status==='draft'?'<div class="button-row"><button type="button" data-resume-incident="'+esc(r.id)+'">Resume incident</button></div>':'')+'</div>';
+   return '<div class="list-item"><strong>'+esc(r.typeLabel||r.type)+(r.status==='draft'?' · DRAFT':'')+'</strong><div>'+itemText+'</div><div>'+esc(r.sourcePharmacy||r.externalSource||r.incidentSourceLocation||r.fromLocation||'—')+' → '+esc(r.toLocation||'—')+'</div><div class="meta">'+fmtDate(r.timestamp)+(r.recordedBy?' · '+esc(r.recordedBy)+(r.recordedByEmployeeNumber?' #'+esc(r.recordedByEmployeeNumber):''):'')+(r.witness?' · Witness '+esc(r.witness)+(r.witnessEmployeeNumber?' #'+esc(r.witnessEmployeeNumber):''):'')+'</div>'+(r.summary?'<div>'+esc(r.summary)+'</div>':'')+(Array.isArray(r.inventoryImpact)&&r.inventoryImpact.length?'<div class="meta">'+r.inventoryImpact.map(x=>esc(x.location+' · '+x.medication+': '+x.before+' → '+x.after)).join('<br>')+'</div>':'')+(r.notes?'<div>'+esc(r.notes)+'</div>':'')+(r.memoDescription?'<div class="meta"><b>Memo description:</b> '+esc(r.memoDescription)+'</div>':'')+(r.supportingDocument?'<div class="meta"><b>'+esc(r.supportingDocument.documentType||'Supporting PDF')+':</b> '+esc(r.supportingDocument.name||'Attached PDF')+'</div>':'')+(r.destructionReceipt?'<div class="meta"><b>Destruction receipt:</b> '+esc(r.destructionReceipt.name||'Attached PDF')+'</div>':'')+(r.type==='incident'&&r.status==='draft'?'<div class="button-row"><button type="button" data-resume-incident="'+esc(r.id)+'">Resume incident</button></div>':'')+(Array.isArray(r.lotItems)&&r.lotItems.length?'<ul>'+r.lotItems.map(v=>'<li>'+medicationDisplayHtml(v.medication)+' · '+esc(v.quantity)+' vial(s) · Lot '+esc(v.lot)+' · '+esc(formatDisplayDate(v.expiration))+'</li>').join('')+'</ul>':'')+(r.supportingDocument?.documentType==='DEA Form 222'&&r.supportingDocument.storagePath?'<div><button type="button" data-download-form222="'+esc(r.id)+'">Download Form 222 copy</button></div>':'')+'</div>';
  }).join(''):'<div class="empty">No activity recorded yet.</div>';
 }
 
@@ -429,6 +455,8 @@ async function saveTransaction(fd,finalSubmit=true){
  try{
 
  const type=fd.get('type');
+ const moveExpired=type==='expired';
+ const trackLots=['received','expired','destroyed'].includes(type);
  const auditContextId=String(fd.get('auditContextId')||'').trim();
  const existingTransactionId=String(fd.get('transactionId')||'').trim();
  const existingTx=existingTransactionId?await getOne('transactions',existingTransactionId):null;
@@ -436,13 +464,18 @@ async function saveTransaction(fd,finalSubmit=true){
  const incidentDraft=type==='incident'&&!finalSubmit;
  const from=type==='destroyed'?'Expired':fd.get('fromLocation');
  const to=type==='destroyed'?'':fd.get('toLocation');
- const destination=type==='received'?'Safe':to;
+ const destination=type==='received'?'Safe':moveExpired?'Expired':to;
  const sourcePharmacy=String(fd.get('sourcePharmacy')||'').trim();
  const destructionCompany=type==='destroyed'?String(fd.get('destructionCompany')||'').trim():'';
  const memoDescription=type==='incident'?String(fd.get('memoDescription')||'').trim():'';
  const meds=fd.getAll('txMedication');
  const qtys=fd.getAll('txQuantity');
- const rawItems=meds.map((med,i)=>({medication:String(med||''),quantity:Number(qtys[i]||0)})).filter(x=>x.medication&&x.quantity>0);
+ const lots=fd.getAll('txLot'), dates=fd.getAll('txExpiration');
+ const rawItems=meds.map((med,i)=>({medication:String(med||''),quantity:Number(qtys[i]||0),lot:String(lots[i]||'').trim(),expiration:String(dates[i]||'')}));
+ if(rawItems.some(x=>!MEDS.includes(x.medication)||!Number.isSafeInteger(x.quantity)||x.quantity<1))
+   throw new Error('Choose a medication and enter a whole-vial quantity for each row.');
+ if(trackLots&&rawItems.some(x=>!x.lot||!/^\d{4}-\d{2}-\d{2}$/.test(x.expiration)))
+   throw new Error('Enter the lot number and expiration date from the vial label for every row.');
  const itemTotals=new Map();
  rawItems.forEach(x=>itemTotals.set(x.medication,(itemTotals.get(x.medication)||0)+x.quantity));
  const items=[...itemTotals.entries()].map(([medication,quantity])=>({medication,quantity}));
@@ -470,7 +503,7 @@ async function saveTransaction(fd,finalSubmit=true){
  const destructionReceiptFile=fd.get('destructionReceipt');
  const uploadedDestructionReceipt=(destructionReceiptFile instanceof File&&destructionReceiptFile.size)?destructionReceiptFile:null;
  const existingDestructionReceipt=existingTx?.destructionReceipt||null;
- const requires222=type==='received'||type==='destroyed';
+ const requires222=type==='destroyed';
  const requiresIncidentMemo=type==='incident'&&finalSubmit;
  if(requires222&&!uploadedFile&&!existingSupport)throw new Error('Attach the required DEA Form 222 PDF before saving this transaction.');
  if(type==='destroyed'&&!uploadedDestructionReceipt&&!existingDestructionReceipt)throw new Error('Attach the destruction company receipt before saving this transaction.');
@@ -481,19 +514,37 @@ async function saveTransaction(fd,finalSubmit=true){
  if(type==='received'&&!sourcePharmacy)throw new Error('Enter the source pharmacy.');
  if(type==='destroyed'&&!destructionCompany)throw new Error('Enter the destruction company.');
  if((type==='destroyed'||type==='incident')&&!from)throw new Error('Choose the source location.');
+ if(moveExpired&&(!LOCS.includes(from)||from==='Expired'))throw new Error('Choose an active source location for the expired vials.');
  if(type==='incident'&&from==='Expired'&&!auditLinkedIncident)throw new Error('Expired inventory can only be reduced through Destroyed / transferred out.');
  if(type==='incident'&&!String(fd.get('notes')||'').trim())throw new Error('Enter an incident / discrepancy explanation.');
 
- const b=await balances();
+ const {balances:b,lots:knownLots}=await inventorySnapshot();
  const shouldAdjustIncident=type==='incident'&&!auditLinkedIncident&&!incidentDraft&&!existingTx?.inventoryAdjusted&&from!=='Expired';
- if(type==='destroyed'||shouldAdjustIncident){
+ if(type==='destroyed'||moveExpired||shouldAdjustIncident){
    for(const item of items){
      if(Number(b[from]?.[item.medication]||0)<item.quantity)throw new Error(item.medication+' quantity exceeds the current '+from+' balance.');
    }
  }
+ if(type==='destroyed'||moveExpired){
+   for(const {medication,quantity} of items){
+     const known=knownLots.filter(v=>v.loc===from&&v.med===medication);
+     let unknownNeeded=quantity;
+     for(const v of known){
+       const requested=rawItems.filter(x=>x.medication===medication&&x.lot===v.lot&&x.expiration===v.expiration).reduce((n,x)=>n+x.quantity,0);
+       unknownNeeded-=Math.min(requested,v.qty);
+     }
+     const unknownAvailable=Number(b[from]?.[medication]||0)-known.reduce((n,v)=>n+v.qty,0);
+     if(unknownNeeded>Math.max(0,unknownAvailable))throw new Error('Lot, expiration date, or quantity does not match the recorded '+medication+' stock at '+from+'. Check the vial labels.');
+   }
+ }
 
  const txId=existingTransactionId||uid('tx');
- const inventoryImpact=items.map(item=>{
+ const inventoryImpact=items.flatMap(item=>{
+   if(moveExpired){
+     const before=Number(b[from]?.[item.medication]||0),expired=Number(b.Expired?.[item.medication]||0);
+     return [{location:from,medication:item.medication,before,change:-item.quantity,after:before-item.quantity},
+       {location:'Expired',medication:item.medication,before:expired,change:item.quantity,after:expired+item.quantity}];
+   }
    if(type==='received'){
      const before=Number(b.Safe?.[item.medication]||0);
      return {location:'Safe',medication:item.medication,before,change:item.quantity,after:before+item.quantity};
@@ -517,7 +568,7 @@ async function saveTransaction(fd,finalSubmit=true){
    const {error:uploadError}=await sb.storage.from('audit-supporting-docs').upload(path,uploadedFile,{contentType:'application/pdf',upsert:false});
    if(uploadError)throw uploadError;
    supportingDocument={
-     documentType:requires222?'DEA Form 222':(type==='incident'?'Discrepancy / incident memo':'Supporting transaction PDF'),
+     documentType:(requires222||type==='received')?'DEA Form 222':(type==='incident'?'Discrepancy / incident memo':'Supporting transaction PDF'),
      name:uploadedFile.name,
      description:type==='incident'?memoDescription:'',
      storageBucket:'audit-supporting-docs',
@@ -557,13 +608,16 @@ async function saveTransaction(fd,finalSubmit=true){
    }else if(type==='destroyed'&&!existingTx?.inventoryAdjusted){
      await setBalance('Expired',med,Number(b.Expired?.[med]||0)-qty);
      b.Expired[med]=Number(b.Expired?.[med]||0)-qty;
+   }else if(moveExpired){
+     await setBalance(from,med,Number(b[from][med]||0)-qty);
+     await setBalance('Expired',med,Number(b.Expired[med]||0)+qty);
    }else if(shouldAdjustIncident){
      await setBalance(from,med,Number(b[from]?.[med]||0)-qty);
      b[from][med]=Number(b[from]?.[med]||0)-qty;
    }
  }
 
- const labels={received:'Received / restock',destroyed:'Destroyed / transferred out',incident:'Discrepancy / incident'};
+ const labels={received:'Received / restock',expired:'Moved to Expired inventory',destroyed:'Destroyed / transferred out',incident:'Discrepancy / incident'};
  const transactionSummary=type==='received'
    ?'Received from '+sourcePharmacy+' into Safe: '+items.map(x=>x.medication+' × '+x.quantity).join(', ')+'.'
    :(type==='destroyed'
@@ -577,6 +631,7 @@ async function saveTransaction(fd,finalSubmit=true){
    type,
    typeLabel:labels[type],
    items,
+   lotItems:trackLots?rawItems:[],
    medications:items,
    medication:items.length===1?items[0].medication:'Multiple medications',
    quantity:items.reduce((n,x)=>n+x.quantity,0),
@@ -3462,7 +3517,7 @@ async function renderStats(){const [tx,aud,rep,arc]=await Promise.all(['transact
 async function refreshAll(){await Promise.all([renderInventory(),renderActivity(),renderAudits(),renderReports(),renderStats()])}
 function txMedicationRowHtml(med='',qty=''){
  const options=MEDS.map(x=>'<option value="'+esc(x)+'" '+(x===med?'selected':'')+'>'+esc(medicationDisplayName(x))+'</option>').join('');
- return '<div class="tx-med-row"><label>Medication<select name="txMedication" required>'+options+'</select></label><label>Quantity<input name="txQuantity" type="number" step="1" min="1" inputmode="numeric" data-integer-only required value="'+esc(qty)+'"></label><button type="button" class="remove-tx-med">Remove</button></div>';
+ return '<div class="tx-med-row"><label>Medication<select name="txMedication" required>'+options+'</select></label><label>Quantity<input name="txQuantity" type="number" step="1" min="1" inputmode="numeric" data-integer-only required value="'+esc(qty)+'"></label><button type="button" class="remove-tx-med">Remove</button><div class="tx-lot-fields"><label>Lot number<input name="txLot" maxlength="100"></label><label>Expiration date<input name="txExpiration" type="date"></label></div></div>';
 }
 function addTxMedicationRow(med='',qty=''){
  const host=document.getElementById('txMedicationRows');
@@ -3517,9 +3572,14 @@ function bind(){
    const selectedType=txTypeSelect?.value||'';
    const received=selectedType==='received';
    const destroyed=selectedType==='destroyed';
+   const expired=selectedType==='expired';
    const incident=selectedType==='incident';
    const auditIncident=incident&&Boolean(document.getElementById('txAuditContextId')?.value);
-   const required=received||selectedType==='destroyed';
+   const required=destroyed;
+   document.getElementById('txDialog').classList.toggle('track-lots',received||expired||destroyed);
+   document.getElementById('txItemHint').textContent=received||expired||destroyed
+     ?'Use a separate row for each medication, lot number, and expiration date. Enter the number of matching vials.'
+     :'Add every medication covered by the incident.';
    if(txFromLocationText)txFromLocationText.textContent=incident?'Vial source location':(destroyed?'Source location':'From');
    if(txFromLocationLabel){
      txFromLocationLabel.hidden=received;
@@ -3531,7 +3591,8 @@ function bind(){
      if(destroyed)txFromLocationSelect.value='Expired';
      const auditIncident=incident&&Boolean(document.getElementById('txAuditContextId')?.value);
      const expiredOption=[...txFromLocationSelect.options].find(o=>o.value==='Expired'||o.textContent==='Expired');
-     if(expiredOption)expiredOption.disabled=incident&&!auditIncident;
+     if(expiredOption)expiredOption.disabled=(incident&&!auditIncident)||expired;
+     if(expired&&txFromLocationSelect.value==='Expired')txFromLocationSelect.value='';
      if(incident&&!auditIncident&&txFromLocationSelect.value==='Expired')txFromLocationSelect.value='';
    }
    if(txPharmacySourceLabel){
@@ -3540,12 +3601,12 @@ function bind(){
    }
    if(txToLocationText)txToLocationText.textContent='To';
    if(txToLocationLabel){
-     const hideTo=received||incident||destroyed;
+     const hideTo=received||incident||destroyed||expired;
      txToLocationLabel.hidden=hideTo;
      txToLocationLabel.style.display=hideTo?'none':'';
    }
    if(txToLocationSelect){
-     txToLocationSelect.disabled=incident||destroyed;
+     txToLocationSelect.disabled=incident||destroyed||expired;
      if(received)txToLocationSelect.value='Safe';
      if(incident||destroyed)txToLocationSelect.value='';
    }
@@ -3582,19 +3643,21 @@ function bind(){
      txNotes.placeholder=incident?'Describe what happened, including broken/damaged vial details and circumstances.':'';
    }
    if(txPdfLabel){
-     txPdfLabel.hidden=false;
+     txPdfLabel.hidden=expired;
      txPdfLabel.classList.toggle('tx-pdf-required',required);
    }
    if(txPdfRequiredBadge)txPdfRequiredBadge.hidden=!required;
-   if(txPdfTitle)txPdfTitle.textContent=required?'DEA Form 222':'Supporting PDF';
+   if(txPdfTitle)txPdfTitle.textContent=required||received?'DEA Form 222 copy':'Supporting PDF';
    if(txPdfInput){
      txPdfInput.required=required;
+     txPdfInput.disabled=expired;
+     if(expired)txPdfInput.value='';
    }
    if(txPdfHint)txPdfHint.textContent=incident
      ?'Memo PDF is optional while saving a draft, but required before final incident submission. DEA Form 222 is not required.'
      :(required
        ?'REQUIRED: Attach the DEA Form 222 PDF before this transaction can be submitted.'
-       :'Attach supporting documentation when applicable.');
+       :received?'Optional: Attach a PDF copy of DEA Form 222 for this receipt.':'Attach supporting documentation when applicable.');
    if(txDestructionReceiptLabel){
      txDestructionReceiptLabel.hidden=!destroyed;
      txDestructionReceiptLabel.style.display=destroyed?'':'none';
@@ -3614,6 +3677,10 @@ function bind(){
    if(recordedEmp&&!recordedEmp.value)recordedEmp.value=signedInEmployeeNumber();
    syncTxPdfRequirement();document.getElementById('txDialog').showModal();
  };
+ document.querySelectorAll('[data-tx-start]').forEach(button=>button.onclick=()=>{
+   txTypeSelect.value=button.dataset.txStart;
+   document.getElementById('newTxBtn').click();
+ });
  const txDialog=document.getElementById('txDialog');
  const txForm=document.getElementById('txForm');
  const closeTx=()=>{
@@ -3663,6 +3730,22 @@ function bind(){
  if(txDraftBtn)txDraftBtn.onclick=async e=>{e.preventDefault();try{await saveTransaction(new FormData(txForm),false);resetTxAfterSave()}catch(err){alert(err.message)}};
  document.getElementById('activitySearch').oninput=renderActivity;
  document.getElementById('activityList').onclick=async e=>{
+   const download=e.target.closest('[data-download-form222]');
+   if(download){
+     download.disabled=true;
+     try{
+       if(!requireCloudAuth())return;
+       const tx=await getOne('transactions',download.dataset.downloadForm222);
+       const doc=tx?.supportingDocument;
+       if(doc?.documentType!=='DEA Form 222'||!doc.storagePath)throw new Error('No Form 222 copy is attached.');
+       const {data,error}=await sb.storage.from(doc.storageBucket||'audit-supporting-docs').download(doc.storagePath);
+       if(error||!data)throw new Error('Unable to download the Form 222 copy.');
+       const url=URL.createObjectURL(data),link=document.createElement('a');
+       link.href=url;link.download=doc.name||'DEA-Form-222.pdf';link.click();
+       setTimeout(()=>URL.revokeObjectURL(url),30000);
+     }catch(error){alert(error.message);}finally{download.disabled=false;}
+     return;
+   }
    const btn=e.target.closest('[data-resume-incident]');if(!btn)return;
    const tx=await getOne('transactions',btn.dataset.resumeIncident);if(!tx)return;
    txForm.reset();
@@ -3765,7 +3848,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  if(active?.auditId){await put('meta',{id:'activeAudit',auditId:'',updatedAt:nowISO()});activeAuditId=null;await renderAudits()}
  if('serviceWorker'in navigator){
   try{
-    const reg=await navigator.serviceWorker.register('./sw.js?v=20261204-253',{updateViaCache:'none'});
+    const reg=await navigator.serviceWorker.register('./sw.js?v=20261204-254',{updateViaCache:'none'});
     await reg.update();
     let reloading=false;
     navigator.serviceWorker.addEventListener('controllerchange',()=>{
