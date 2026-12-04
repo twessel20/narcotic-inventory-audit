@@ -8322,3 +8322,29 @@ body.report-open{overflow:hidden}
     text-align:center!important;
   }
 }
+
+
+/* Transaction dialog: constrain intrinsic widths and prevent right-edge overflow. */
+#txDialog{box-sizing:border-box;max-width:calc(100% - 24px);overflow-x:hidden}
+#txDialog *,#txDialog *::before,#txDialog *::after{box-sizing:border-box}
+#txDialog #txForm,#txDialog .form-grid,#txDialog .form-grid > *,
+#txDialog .tx-items-card,#txDialog #txMedicationRows,#txDialog .tx-med-row > *,
+#txDialog .tx-signatures > *,#txDialog .auditor-id-grid > *,
+#txDialog .signature-label-row > *,#txDialog .tx-items-head > *{min-width:0;max-width:100%}
+#txDialog .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#txDialog input:not([type=checkbox]):not([type=radio]),#txDialog select,#txDialog textarea,
+#txDialog canvas{width:100%;min-width:0;max-width:100%}
+#txDialog .tx-signatures,#txDialog .auditor-id-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#txDialog .tx-med-row{grid-template-columns:minmax(0,1fr) minmax(0,110px) auto}
+#txDialog .signature-label-row,#txDialog .dialog-actions,#txDialog .tx-items-head{flex-wrap:wrap}
+#txDialog button,#txDialog label,#txDialog small{overflow-wrap:anywhere;white-space:normal}
+#txDialog [hidden]{display:none!important}
+@media(max-width:700px){
+ #txDialog{width:100%;max-width:100%;inset:0;margin:0}
+ #txDialog .form-grid{width:100%;padding-inline:14px}
+ #txDialog .tx-med-row{grid-template-columns:minmax(0,1fr) minmax(0,86px)}
+ #txDialog .tx-signatures,#txDialog .auditor-id-grid{grid-template-columns:minmax(0,1fr)}
+ #txDialog .dialog-actions{width:100%;max-width:100%;grid-template-columns:repeat(2,minmax(0,1fr))}
+ #txDialog .dialog-actions:has(#saveTxDraftBtn:not([hidden])){grid-template-columns:repeat(3,minmax(0,1fr))}
+ #txDialog .dialog-actions button{min-width:0}
+}
