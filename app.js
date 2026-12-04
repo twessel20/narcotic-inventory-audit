@@ -2278,6 +2278,53 @@ async function showAnnualReport(year){
  d.onclose=()=>{document.body.classList.remove('report-open');preview.innerHTML='';setTimeout(refreshAll,0)};
 }
 
+
+function periodRecords(rows,start,end){
+ const map=new Map();
+ for(const r of rows.filter(r=>!r.isTest&&String(r.status||'finalized').toLowerCase()==='finalized').sort((a,b)=>String(a.finalizedAt||a.updatedAt||'').localeCompare(String(b.finalizedAt||b.updatedAt||'')))){
+ const k=reportMonthKey(r);if(k&&k>=start.slice(0,7)&&k<=end.slice(0,7))map.set(k,r);
+ }
+ return [...map.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(x=>x[1]);
+}
+function usagePeriodHtml(rows,start,end){
+ const totals=new Map(),providers=new Map(),detail=[];
+ const dateKey=v=>{const s=String(v||'');const m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);return m?(m[3].length===2?'20':'')+m[3]+'-'+m[1].padStart(2,'0')+'-'+m[2].padStart(2,'0'):s.slice(0,10)};
+ const add=(map,key,x)=>{const t=map.get(key)||{n:0,dose:0};t.n++;t.dose+=Number(x.dose)||0;map.set(key,t)};
+ for(const r of rows)for(const x of r.administrationRows||[]){
+ const date=dateKey(x.date);if(date<start||date>end)continue;
+ const p=String(x.provider||'Unknown provider').trim().replace(/\s+/g,' ').toUpperCase(),m=x.medication;
+ add(totals,m,x);if(!providers.has(p))providers.set(p,new Map());add(providers.get(p),m,x);detail.push({...x,date});
+ }
+ const cells=(m,t)=>'<td>'+esc(m)+'</td><td>'+t.n+'</td><td>'+esc(Number(t.dose.toFixed(6)))+' '+esc(adminDoseUnit(m))+'</td>';
+ const table=(head,body)=>'<table class="report-table"><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table>';
+ const months=[];for(let k=start.slice(0,7);k<=end.slice(0,7);){months.push(k);const [y,m]=k.split('-').map(Number);k=(m===12?y+1:y)+'-'+String(m===12?1:m+1).padStart(2,'0')}
+ const missing=months.filter(k=>!rows.some(r=>reportMonthKey(r)===k));
+ const noRows=rows.filter(r=>!(r.administrationRows||[]).length).map(reportMonthKey);
+ return '<section><h2>Administration coverage and dose totals</h2><p>'+esc(start)+' through '+esc(end)+' · '+rows.length+' finalized monthly records · '+detail.length+' source administration rows.</p><p>Missing months: '+esc(missing.join(', ')||'None')+'. Months without stored dose rows: '+esc(noRows.join(', ')||'None')+'. Missing data is not zero usage. Repeated administrations are counted as dose rows, not separate vials.</p>'+table(['Medication','Dose rows','Total administered'],[...totals].map(([m,t])=>'<tr>'+cells(m,t)+'</tr>').join(''))+'</section>'+
+ '<section><h2>Doses per provider</h2><p>Provider names are normalized for capitalization and spacing only. Totals are separated by medication and dose unit.</p>'+table(['Provider','Medication','Dose rows','Total administered'],[...providers].sort((a,b)=>a[0].localeCompare(b[0])).flatMap(([p,ms])=>[...ms].map(([m,t])=>'<tr><td>'+esc(p)+'</td>'+cells(m,t)+'</tr>')).join(''))+'</section>'+
+ '<section><h2>Source administration detail</h2>'+table(['Date','Incident','Provider','Medication','Dose','Unit'],detail.sort((a,b)=>a.date.localeCompare(b.date)).map(x=>'<tr>'+[x.date,x.report,x.provider,x.medication,x.dose+' '+adminDoseUnit(x.medication),x.unit].map(v=>'<td>'+esc(v||'')+'</td>').join('')+'</tr>').join(''))+'</section>';
+}
+async function showPeriodUsage(start,end,label,providerOnly=false){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!/^\d{4}-\d{2}-\d{2}$/.test(end)||start>end)return alert('Select a valid date range.');
+ if(cloudSession&&navigator.onLine){try{await pullCloudRecords('reports')}catch(e){console.warn('Using locally saved reports',e)}}
+ const rows=periodRecords(await getAll('reports'),start,end);
+ if(!rows.length)return alert('No finalized monthly audits in this period.');
+ const d=document.getElementById('reportDialog'),preview=document.getElementById('reportPreview');
+ if(d.open)d.close();
+ let html=annualSummaryHtml(label,rows);
+ if(providerOnly)html=html.slice(0,html.indexOf('<section class="report-executive-summary">'))+'<footer class="report-footer">Provider usage report</footer></div>';
+ html=html.replaceAll('YEAR-END CONTROLLED-SUBSTANCE REVIEW',providerOnly?'PROVIDER ADMINISTRATION REVIEW':'CONTROLLED-SUBSTANCE PERIOD REVIEW').replaceAll('Annual Summary',providerOnly?'Provider Usage':'Period Summary').replaceAll('Year-end','Period').replaceAll('Year-End','Period').replaceAll('Year-start to year-end','First to last finalized audit');
+ preview.innerHTML=html.replace('<footer class="report-footer">',usagePeriodHtml(rows,start,end)+'<footer class="report-footer">');
+ preview._packetSupportingDocuments=[];
+ d.showModal();document.body.classList.add('report-open');d.scrollTop=0;preview.scrollTop=0;
+ const title='Gladstone FD Narcotic Report — '+label;
+ document.getElementById('closeReport').onclick=()=>d.close();
+ document.getElementById('previewPdfReport').onclick=()=>previewRenderedReportPdf(preview,title);
+ document.getElementById('shareReport').onclick=()=>shareRenderedReport(preview,title);
+ document.getElementById('printReport').onclick=()=>shareRenderedReport(preview,title);
+ d.onclose=()=>{document.body.classList.remove('report-open');preview.innerHTML='';setTimeout(refreshAll,0)};
+}
+
 async function renderReports(){
  let rows=await getAll('reports');
  rows=rows.filter(r=>String(r.status||'finalized').toLowerCase()==='finalized');
@@ -2307,9 +2354,12 @@ async function renderReports(){
  '<button type="button" id="generateMonthlyReport" class="primary">Generate signed audit packet</button></div></div>';
  const testCard='<div class="list-item test-report-card"><div><span class="test-badge">TEST</span><strong>Test audit report</strong><div class="meta">Synthetic data · safe report-layout preview</div></div><div class="button-row"><button data-test-report="1">View test report</button></div></div>';
  const real=rows.length?rows.map(r=>'<div class="list-item"><strong>'+esc(r.month||monthValueToText(reportMonthKey(r))||'Monthly audit')+'</strong><div class="meta">Finalized '+fmtDate(r.finalizedAt)+' · '+esc(r.attestationName||'')+(r.reportingMonthCorrection?' · Reporting-month correction recorded':'')+'</div><div class="button-row"><button data-report="'+esc(r.id)+'">View / print original audit</button></div></div>').join(''):'<div class="card empty">No finalized audits yet.</div>';
- document.getElementById('reportsList').innerHTML=monthly+annual+testCard+real;
+ const extra='<div class="annual-report-card"><div><h3>Quarterly report</h3><div class="meta">Finalized audit and medication usage summary.</div></div><div class="monthly-summary-controls"><label>Year<select id="quarterYear">'+selectableYears.map(y=>'<option '+(y===selectedYear?'selected':'')+'>'+y+'</option>').join('')+'</select></label><label>Quarter<select id="quarterNumber">'+[1,2,3,4].map(q=>'<option value="'+q+'">Q'+q+'</option>').join('')+'</select></label><button id="quarterGenerate">Generate quarterly report</button></div></div><div class="annual-report-card"><div><h3>Doses per provider</h3><div class="meta">Administration counts and amounts by medication.</div></div><div class="monthly-summary-controls"><label>Start<input type="date" id="providerStart" value="'+selectedYear+'-01-01"></label><label>End<input type="date" id="providerEnd" value="'+selectedYear+'-12-31"></label><button id="providerGenerate">Generate provider report</button></div></div>';
+ document.getElementById('reportsList').innerHTML=monthly+annual+extra+testCard+real;
+ document.getElementById('quarterGenerate').onclick=()=>{const y=document.getElementById('quarterYear').value,q=Number(document.getElementById('quarterNumber').value),m=q*3;showPeriodUsage(y+'-'+String(m-2).padStart(2,'0')+'-01',y+'-'+String(m).padStart(2,'0')+'-'+new Date(Number(y),m,0).getDate(),y+' Q'+q)};
+ document.getElementById('providerGenerate').onclick=()=>{const s=document.getElementById('providerStart').value,e=document.getElementById('providerEnd').value;showPeriodUsage(s,e,s+' to '+e,true)};
  const annualBtn=document.getElementById('generateAnnualReport');
- if(annualBtn)annualBtn.onclick=()=>showAnnualReport(document.getElementById('annualReportYear')?.value);
+ if(annualBtn)annualBtn.onclick=()=>{const y=document.getElementById('annualReportYear').value;showPeriodUsage(y+'-01-01',y+'-12-31',y+' Year-end')};
  const monthlyBtn=document.getElementById('generateMonthlyReport');
  if(monthlyBtn)monthlyBtn.onclick=()=>showSignedMonthlyReport(document.getElementById('monthlyReportMonth')?.value,document.getElementById('monthlyReportYear')?.value);
 }
