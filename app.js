@@ -916,7 +916,7 @@ function versedReviewHtml(rows=[],overrides={}){
      '<div class="versed-review-actions">'+
      '<label class="vial-label-orange">2 mg vials (orange cap)<input type="number" min="0" step="1" inputmode="numeric" data-versed-2="'+key+'" value="'+(pending?'':item.vial2)+'"></label>'+
      '<label class="vial-label-green">5 mg vials (green cap)<input type="number" min="0" step="1" inputmode="numeric" data-versed-5="'+key+'" value="'+(pending?'':item.vial5)+'"></label>'+
-     '<button type="button" data-versed-confirm="'+key+'">Confirm vials</button></div>'+
+     '<button type="button" data-versed-confirm="'+key+'">'+(item.confirmed?'Confirmed ✓ — update':'Confirm vials')+'</button></div>'+
      '</div>';
  }).join('');
  return '<div class="versed-reconciliation"><h4>Versed vial reconciliation</h4>'+
@@ -1267,8 +1267,8 @@ async function editAudit(id){
    const groupHost=button.closest('[data-versed-key]');
    const value2=groupHost?.querySelector('[data-versed-2]')?.value;
    const value5=groupHost?.querySelector('[data-versed-5]')?.value;
-   const vial2=Number(value2),vial5=Number(value5);
-   if(value2===''||value5===''||!Number.isInteger(vial2)||!Number.isInteger(vial5)
+   const vial2=Number(value2||0),vial5=Number(value5||0);
+   if(value2==null||value5==null||!Number.isInteger(vial2)||!Number.isInteger(vial5)
       ||vial2<0||vial5<0||vial2+vial5===0){
      return alert('Enter whole-number quantities of 2 mg (orange cap) and 5 mg (green cap) vials. Use 0 when none were used.');
    }
@@ -1277,6 +1277,8 @@ async function editAudit(id){
    if(vial2*2+vial5*5<group.totalDose){
      return alert('The selected vials contain less medication than the documented '+group.totalDose+' mg administered. Check both quantities.');
    }
+   button.disabled=true;button.textContent='Saving…';
+   try{
    if(!(await flushAuditAutosave()))return alert('Save the audit before confirming vial quantities.');
    const draft=await getOne('audits',a.id);
    if(!draft||draft.status!=='draft')return alert('The audit draft is no longer editable.');
@@ -1287,6 +1289,10 @@ async function editAudit(id){
    draft.updatedAt=nowISO();
    await put('audits',draft);
    await editAudit(a.id);
+   const confirmed=[...document.querySelectorAll('[data-versed-confirm]')].find(b=>b.dataset.versedConfirm===key);
+   if(confirmed){confirmed.textContent='Confirmed ✓';confirmed.closest('.admin-import-card')?.setAttribute('open','');confirmed.scrollIntoView({block:'nearest'});}
+   }catch(err){console.error('Vial confirmation failed',err);alert('Unable to save vial confirmation. Please retry.');}
+   finally{if(button.isConnected){button.disabled=false;button.textContent='Confirm vials';}}
  });
  document.querySelectorAll('[data-count-loc][data-count-med]').forEach(input=>input.addEventListener('input',updateAuditPhysicalTotals));
  document.querySelectorAll('.signature-box').forEach(box=>setupSignature(box,a.signatures?.[box.dataset.sigLoc]||{},()=>scheduleAuditAutosave(a.id,true)));
