@@ -1544,7 +1544,19 @@ async function editAudit(id){
  document.getElementById('saveAudit').onclick=()=>saveAuditFromUI(a.id,false);
  document.getElementById('finalizeAudit').onclick=()=>saveAuditFromUI(a.id,true);
  const monthPicker=document.getElementById('auditMonthPicker');
- if(monthPicker)monthPicker.addEventListener('change',()=>{const hidden=document.getElementById('auditMonth');if(hidden)hidden.value=monthValueToText(monthPicker.value)});
+ if(monthPicker){
+   const syncAuditMonthTitle=()=>{
+     if(!monthPicker.value)return;
+     const name=monthValueToText(monthPicker.value);
+     const hidden=document.getElementById('auditMonth');
+     if(hidden)hidden.value=name;
+     const heading=document.querySelector('#audit-details-section .audit-header h2');
+     if(heading)heading.textContent=name;
+   };
+   monthPicker.addEventListener('input',syncAuditMonthTitle);
+   monthPicker.addEventListener('change',syncAuditMonthTitle);
+   syncAuditMonthTitle();
+ }
  document.querySelectorAll('#auditWorkspace input,#auditWorkspace textarea,#auditWorkspace select').forEach(el=>{
    if(el.disabled)return;
    el.addEventListener('input',()=>{updateAuditRouteProgress();scheduleAuditAutosave(a.id)});
