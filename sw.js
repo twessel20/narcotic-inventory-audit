@@ -1,5 +1,5 @@
-const CACHE='narcotic-audit-v255';
-const ASSETS=['./','./index.html','./styles.css?v=20261204-255','./packet-pdf.js?v=20261203-252','./app.js?v=20261204-255','./manifest.webmanifest','./gfd-patch.png','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png','./icons/apple-touch-icon.png','./icons/apple-touch-icon-v226.png','./apple-touch-icon.png','./apple-touch-icon-v226.png','./apple-touch-icon-precomposed.png','./icons/favicon-48.png'];
+const CACHE='narcotic-audit-v256';
+const ASSETS=['./','./index.html','./styles.css?v=20261204-256','./packet-pdf.js?v=20261203-252','./app.js?v=20261204-256','./manifest.webmanifest','./gfd-patch.png','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png','./icons/apple-touch-icon.png','./icons/apple-touch-icon-v226.png','./apple-touch-icon.png','./apple-touch-icon-v226.png','./apple-touch-icon-precomposed.png','./icons/favicon-48.png'];
 // Install the core PDF/report code atomically. Optional legacy icons are best effort:
  // a missing icon must not prevent users from receiving the new PDF renderer.
 self.addEventListener('install',e=>{
