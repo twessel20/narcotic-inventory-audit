@@ -6784,13 +6784,30 @@ body.report-open{overflow:hidden}
   grid-column:1/-1;min-width:0;width:100%;padding:8px 0;
   border-top:1px solid var(--line);overflow-wrap:anywhere;
 }
+.audit-vial-register{container-type:inline-size}
 .audit-vial-register summary{cursor:pointer;font-weight:700}
 .audit-vial-entry{
-  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(5rem,.55fr) auto;
-  align-items:end;gap:8px;margin:8px 0;
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) minmax(5.5rem,.35fr) max-content;
+  align-items:end;gap:12px;margin:12px 0;
 }
-.audit-vial-entry label{display:grid;gap:4px;min-width:0}
-.audit-vial-entry input{width:100%;max-width:100%;min-width:0}
+.audit-vial-entry > label{
+  display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0;width:100%;
+}
+.audit-vial-entry > label > input{
+  box-sizing:border-box;display:block;width:100%;min-width:0;max-width:100%;margin-inline:0;
+}
+.audit-vial-entry > label > input[type="date"]::-webkit-date-and-time-value{
+  min-width:0;text-align:left;
+}
+@container (max-width:42rem){
+  .audit-vial-entry{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .audit-vial-entry > button{justify-self:end;max-width:100%}
+}
+@container (max-width:27rem){
+  .audit-vial-entry{grid-template-columns:minmax(0,1fr)}
+  .audit-vial-entry > button{justify-self:start}
+}
 .audit-finding-dialog .audit-finding-fields,
 .audit-finding-dialog .audit-finding-choice-grid,
 #auditFindingImpact{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -6804,7 +6821,7 @@ body.report-open{overflow:hidden}
 .expiration-list li{padding:.3rem 0}
 .report-vial-register td{overflow-wrap:anywhere}
 @media(max-width:600px){
-  .audit-vial-entry,.audit-finding-dialog .audit-finding-choice-grid,
+  .audit-finding-dialog .audit-finding-choice-grid,
   .audit-finding-dialog .audit-finding-fields,#auditFindingImpact{
     grid-template-columns:minmax(0,1fr)!important;
   }
