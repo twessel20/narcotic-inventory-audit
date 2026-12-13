@@ -389,7 +389,7 @@ function vialRowsValid(rows,count){
 }
 function vialEntry(v={quantity:1}){
  return '<div class="audit-vial-entry"><label>Lot number<input data-vial-lot maxlength="100" value="'+esc(v.lot||'')+'"></label>'+
- '<label>Expiration date<input data-vial-exp type="date" value="'+esc(v.expiration||'')+'"></label>'+
+ '<label>Expiration date<span class="audit-vial-date-box"><input data-vial-exp type="date" value="'+esc(v.expiration||'')+'"></span></label>'+
  '<label>Total vials<input data-vial-qty type="number" inputmode="numeric" min="1" step="1" value="'+esc(vialQuantity(v)||'')+'"></label>'+
  '<button type="button" data-remove-vial>Remove group</button></div>';
 }
@@ -3960,7 +3960,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  if(active?.auditId){await put('meta',{id:'activeAudit',auditId:'',updatedAt:nowISO()});activeAuditId=null;await renderAudits()}
  if('serviceWorker'in navigator){
   try{
-    const reg=await navigator.serviceWorker.register('./sw.js?v=20261213-262',{updateViaCache:'none'});
+    const reg=await navigator.serviceWorker.register('./sw.js?v=20261213-263',{updateViaCache:'none'});
     await reg.update();
     let reloading=false;
     navigator.serviceWorker.addEventListener('controllerchange',()=>{
