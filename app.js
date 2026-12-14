@@ -1047,6 +1047,82 @@ function buildAdministrationSummary(transcript,fileName,overrides={}){
    '\n\n'+lines.join('\n\n')+'\n\nTotal: '+(pending?'Pending confirmation ('+pending+' entry group(s))':total+' vials')+
    '. Versed vial size is derived from individual 2 mg and 5 mg dose entries or manually confirmed when ambiguous. This is a reconciliation reference only; physical counts remain unchanged.';
 }
+function auditReceipts(a){
+ return (a.supportingDocuments||[]).filter(d=>d.auditReceipt===true);
+}
+function receiptList(a){
+ return auditReceipts(a).map((d,i)=>'<div class="list-item" style="overflow-wrap:anywhere"><strong>'+esc(d.name)+'</strong> · '+esc(formatDisplayDate(d.uploadedAt))+'<div class="button-row"><button type="button" data-receipt-open="'+i+'">Download PDF</button><button type="button" data-receipt-remove="'+i+'">Detach</button></div></div>').join('');
+}
+function receiptSection(a){
+ return '<div class="audit-card audit-section-card" id="receiptSection"><span class="kicker">SAFE · OPTIONAL</span><h3>Purchases already in the safe</h3>'+
+ '<p>Count these vials once in the Safe section. Attaching a DEA Form 222 here documents a prior purchase without creating a transaction or increasing inventory.</p>'+
+ '<label>Prior purchase notes<textarea id="receiptNotes" rows="4" placeholder="Purchase date, pharmacy, who stocked the safe, medications and quantities…">'+esc(a.receiptNotes||'')+'</textarea></label>'+
+ '<input id="receiptFile" type="file" accept="application/pdf,.pdf" hidden><button type="button" id="receiptAdd">Attach DEA Form 222 PDF</button>'+
+ '<p role="status" id="receiptStatus"></p><div id="receiptList">'+receiptList(a)+'</div></div>';
+}
+function reportAuditNotes(a){
+ const names=auditReceipts(a).map(d=>d.name);
+ if(!names.length&&!a.receiptNotes?.trim())return a.notes||'';
+ return [a.notes,'Prior purchases · already counted in Safe',a.receiptNotes,...names.map(n=>'DEA Form 222: '+n),'Documentation only. No additional inventory adjustment.'].filter(Boolean).join('\n');
+}
+let receiptBusy=false;
+function bindAuditReceipts(id){
+ const input=document.getElementById('receiptFile'),list=document.getElementById('receiptList'),status=document.getElementById('receiptStatus');
+ document.getElementById('receiptAdd').onclick=()=>input.click();
+ input.onchange=()=>{const file=input.files[0];input.value='';if(file)return run('attach',file)};
+ list.onclick=e=>{
+   const btn=e.target.closest('button');if(!btn)return;
+   if(btn.dataset.receiptOpen!==undefined)run('open',null,Number(btn.dataset.receiptOpen));
+   else if(btn.dataset.receiptRemove!==undefined)return run('remove',null,Number(btn.dataset.receiptRemove));
+ };
+ async function run(action,file,index){
+   if(receiptBusy||auditFinalizeInFlight||auditExitInFlight||!requireCloudAuth())return;
+   if(!navigator.onLine){status.textContent='Connect to the internet to manage Form 222 PDFs.';return}
+   receiptBusy=true;
+   const workspace=document.getElementById('auditWorkspace');
+   workspace.inert=true;
+   status.textContent='Working on Form 222…';
+   try{
+     if(!await flushAuditAutosave())throw new Error('Unable to save draft. Please try again.');
+     const draft=async()=>{
+       const a=await getOne('audits',id);
+       if(activeAuditId!==id||a?.status!=='draft')throw new Error('Reopen the draft to manage attachments.');
+       return a;
+     };
+     let a=await draft();
+     const bucket='audit-supporting-docs',storage=sb.storage.from(bucket);
+     if(action==='attach'){
+       if(!/\.pdf$/i.test(file.name)&&file.type!=='application/pdf')throw new Error('Select a PDF.');
+       const bytes=await file.arrayBuffer(),digest=await sha256Buffer(bytes);
+       if(auditReceipts(a).some(d=>d.sha256===digest))throw new Error('This Form 222 is already attached.');
+       await ensurePdfMerger();
+       const pdf=await window.PDFLib.PDFDocument.load(bytes).catch(()=>null);
+       if(!pdf?.getPageCount())throw new Error('Choose a readable PDF without password protection.');
+       const path=id+'/'+uid('receipt')+'-'+safeStorageName(file.name);
+       const {error}=await storage.upload(path,file,{contentType:'application/pdf',upsert:false});
+       if(error)throw error;
+       a=await draft();
+       a.supportingDocuments??=[];
+       a.supportingDocuments.push({auditReceipt:true,documentType:'DEA Form 222',name:file.name,storageBucket:bucket,storagePath:path,mimeType:'application/pdf',sha256:digest,size:file.size,pageCount:pdf.getPageCount(),uploadedAt:nowISO(),uploadedBy:cloudSession.user.email});
+     }else{
+       const doc=auditReceipts(a)[index];
+       if(!doc)throw new Error('Reopen the draft to refresh the file list.');
+       if(action==='open'){
+         const {data,error}=await storage.download(doc.storagePath);if(error)throw error;
+         const link=document.createElement('a');link.href=URL.createObjectURL(data);link.download=doc.name;link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+         status.textContent='Download started.';return;
+       }
+       if(!confirm('Detach '+doc.name+' from this draft?')){status.textContent='';return}
+       a.supportingDocuments=a.supportingDocuments.filter(d=>d!==doc);
+     }
+     a.updatedAt=nowISO();
+     await put('audits',a);
+     list.innerHTML=receiptList(a);
+     status.textContent=(file?'Form 222 attached. ':'Form 222 detached. ')+(pendingWrites().some(x=>x.store==='audits'&&x.id===id)?'Saved locally · sync pending.':'Draft saved.')+' Inventory unchanged.';
+   }catch(err){status.textContent=err.message||'Unable to manage Form 222. Please retry.'}
+   finally{workspace.inert=false;receiptBusy=false}
+ }
+}
 async function handleAdministrationPdf(auditId,file){
  if(!file)return;
  if(!requireCloudAuth())return;
@@ -1269,7 +1345,7 @@ async function editAudit(id){
  '<div class="audit-step-card active-step" id="audit-details-section" data-audit-step="0" data-step-title="Audit details"><div class="audit-card audit-hero"><div class="audit-header"><div><span class="kicker">DRAFT AUDIT</span><h2>'+esc(a.month)+'</h2><div class="audit-header-meta"><span id="autosaveStatus" class="autosave-status">Saved '+fmtDate(a.updatedAt)+'</span><span class="audit-status-chip">'+esc(a.status||'draft')+'</span></div></div><button id="backAudits" class="audit-back-btn">Back to drafts</button></div><div class="form-grid audit-meta-grid"><label>Audit month / year<input id="auditMonthPicker" type="month" value="'+esc((a.monthValue||'')||monthTextToValue(a.month||''))+'"><input id="auditMonth" type="hidden" value="'+esc(a.month||'')+'"></label><label>Date of audit<input id="auditDate" type="date" value="'+esc(a.auditDate||'')+'"></label><label>Auditor email<input id="auditEmail" type="email" value="'+esc(a.email||cloudSession?.user?.email||'')+'"></label><label class="audit-primary-auditor">Auditor name<input id="auditAuditorName" placeholder="Full name" autocomplete="name" value="'+esc(a.auditorName||a.attestationName||'')+'"></label><label class="audit-primary-auditor">Employee number<input id="auditAuditorEmployeeNumber" placeholder="Employee #" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-integer-only required value="'+esc(a.auditorEmployeeNumber||a.attestationEmployeeNumber||signedInEmployeeNumber()||'')+'"></label><div class="audit-period-heading"><strong>Audit period</strong><span>Enter the exact date range covered by this audit.</span></div><label>Period start<input id="auditStart" type="date" value="'+esc(a.dateRangeStart||'')+'"></label><label>Period end<input id="auditEnd" type="date" value="'+esc(a.dateRangeEnd||'')+'"></label></div></div></div>'+
  '<div class="audit-step-card" id="audit-admin-section" data-audit-step="1" data-step-title="Administration import"><div class="physical-vial-tally audit-tally"><div><span>ACTIVE VIALS · PHYSICAL AUDIT</span><strong id="auditActiveVialTotal">Calculating…</strong><small>Medic 1 + Medic 2 + Medic 3 + Safe</small></div><div><span>EXPIRED VIALS · PHYSICAL AUDIT</span><strong id="auditExpiredVialTotal">Calculating…</strong><small>Expired location only</small></div></div>'+administrationImportSection(a)+'</div>'+
  LOCS.map((l,i)=>'<div class="audit-step-card" data-audit-step="'+(i+2)+'" data-step-title="'+esc(l)+'" id="unit-'+i+'">'+unitAuditSection(a,l,i)+'</div>').join('')+
- '<div class="audit-step-card" id="audit-notes-section" data-audit-step="'+(LOCS.length+2)+'" data-step-title="Audit notes"><div class="audit-card audit-section-card"><span class="kicker">DOCUMENTATION</span><h3>Overall audit notes</h3><textarea id="auditNotes" rows="6" placeholder="Document discrepancies, corrective actions, or other audit notes.">'+esc(a.notes||'')+'</textarea></div></div>'+
+ '<div class="audit-step-card" id="audit-notes-section" data-audit-step="'+(LOCS.length+2)+'" data-step-title="Audit notes"><div class="audit-card audit-section-card"><span class="kicker">DOCUMENTATION</span><h3>Overall audit notes</h3><textarea id="auditNotes" rows="6" placeholder="Document discrepancies, corrective actions, or other audit notes.">'+esc(a.notes||'')+'</textarea></div>'+receiptSection(a)+'</div>'+
  '<div class="audit-step-card" id="audit-final-section" data-audit-step="'+(LOCS.length+3)+'" data-step-title="Final Certification"><div class="audit-card audit-section-card attestation-card"><span class="kicker">FINAL CERTIFICATION</span><h3>Final attestation</h3><p>'+esc(a.attestationText||FINAL_ATTESTATION)+'</p><label class="attest-check"><input id="attestCheck" type="checkbox" '+(a.attestationAccepted?'checked':'')+'> <span>I certify this audit.</span></label><div class="final-auditor-grid"><label class="final-signer-label">Final auditor name<input id="attestName" placeholder="Full name" value="'+esc(a.attestationName||a.auditorName||'')+'"></label><label class="final-signer-label">Employee number<input id="attestEmployeeNumber" placeholder="Employee #" type="text" inputmode="numeric" pattern="[0-9]*" data-integer-only required value="'+esc(a.attestationEmployeeNumber||a.auditorEmployeeNumber||signedInEmployeeNumber()||'')+'"></label></div><div class="final-signature-block"><div class="signature-label-row"><div class="signature-label">Final auditor signature</div><div class="button-row"><button type="button" id="clearFinalSignature">Clear</button><button type="button" class="expand-signature" id="expandFinalSignature">Open larger</button></div></div><canvas id="finalSignatureCanvas" width="1200" height="360"></canvas></div><div class="audit-actions"><button id="saveAudit">Save draft</button><button class="primary" id="finalizeAudit">Finalize audit</button></div></div></div>'+
  '<div class="mobile-card-nav" aria-label="Audit section navigation"><button type="button" id="auditStepPrev">Sections</button><div class="mobile-card-progress"><strong id="auditStepTitle"></strong><span id="auditStepCount"></span></div><button type="button" id="saveExitAuditBottom">Save &amp; Exit</button><button type="button" class="primary" id="auditStepNext">Next section</button></div>'+
  '</div>';
@@ -1280,6 +1356,7 @@ async function editAudit(id){
  await updateAuditLaunchControls();
  const adminOuter=document.querySelector('.mobile-collapsible-admin');
  if(adminOuter&&window.matchMedia('(max-width:650px)').matches)adminOuter.removeAttribute('open');
+ bindAuditReceipts(id);
  const adminUploadBtn=document.getElementById('uploadAdminPdf'),adminPdfFile=document.getElementById('adminPdfFile');
  if(adminUploadBtn&&adminPdfFile){adminUploadBtn.onclick=()=>adminPdfFile.click();adminPdfFile.onchange=async e=>{const file=e.target.files?.[0];if(file)await handleAdministrationPdf(a.id,file);e.target.value=''}};
  const undoImportBtn=document.getElementById('undoAdminImport');
@@ -1599,7 +1676,7 @@ async function editAudit(id){
    syncAuditMonthTitle();
  }
  document.querySelectorAll('#auditWorkspace input,#auditWorkspace textarea,#auditWorkspace select').forEach(el=>{
-   if(el.disabled)return;
+   if(el.disabled||el.id==='receiptFile')return;
    el.addEventListener('input',()=>{updateAuditRouteProgress();scheduleAuditAutosave(a.id)});
    el.addEventListener('change',()=>{updateAuditRouteProgress();scheduleAuditAutosave(a.id,true)});
    el.addEventListener('blur',()=>{updateAuditRouteProgress();scheduleAuditAutosave(a.id,true)});
@@ -1848,6 +1925,7 @@ function collectAuditFromUI(a){
  a.dateRangeEnd=document.getElementById('auditEnd').value;
  a.usageSummary=document.getElementById('usageSummary').value;
  a.notes=document.getElementById('auditNotes').value;
+ a.receiptNotes=document.getElementById('receiptNotes').value;
  a.vials={};
  document.querySelectorAll('[data-vial-loc]').forEach(box=>{
    const {vialLoc:loc,vialMed:med}=box.dataset;
@@ -1934,6 +2012,7 @@ async function saveAndExitAudit(id){
 }
 
 async function saveAuditFromUI(id,finalize){
+ if(receiptBusy)return alert('Wait for Form 222 to finish.');
  if(finalize&&auditFinalizeInFlight)return;
  const a=await getOne('audits',id);
  if(!a)return alert('Audit draft was not found.');
@@ -2267,7 +2346,7 @@ function monthlySummaryHtml(key,report,multipleCount=1){
  (findings.length?'<section><h2>Damaged / expired medication findings</h2><table class="report-table"><thead><tr><th>Source</th><th>Medication</th><th>Qty</th><th>Finding</th><th>Notes</th></tr></thead><tbody>'+findingRows+'</tbody></table></section>':'')+
  (incidents.length?'<section><h2>Recorded discrepancies / incidents</h2><table class="report-table"><thead><tr><th>Location</th><th>Items</th><th>Status</th><th>Memo</th></tr></thead><tbody>'+incidentRows+'</tbody></table></section>':'')+
  (amendments.length?'<section><h2>Correction / amendment history</h2><table class="report-table"><thead><tr><th>Location</th><th>Medication</th><th>Change</th><th>Reason</th></tr></thead><tbody>'+amendRows+'</tbody></table></section>':'')+
- '<section><h2>Auditor notes</h2><p class="audit-notes-text">'+esc(report.notes||'No overall notes entered.').replace(/\n/g,'<br>')+'</p></section>'+
+ '<section><h2>Auditor notes</h2><p class="audit-notes-text">'+esc(reportAuditNotes(report)||'No overall notes entered.').replace(/\n/g,'<br>')+'</p></section>'+
  '<footer class="report-footer">Monthly summary · '+esc(title)+' · Based on finalized audit record</footer></div>';
 }
 async function showSignedMonthlyReport(month,year){
@@ -3467,7 +3546,7 @@ function reportHtml(r){
    (explicit?'<div class="report-signature-site">'+esc(loc)+' — Witness Certification</div>':'')+
    '<div class="report-signature-label">WITNESS SIGNATURE</div>'+(x.witnessSignature?'<img src="'+x.witnessSignature+'" alt="'+esc(loc)+' witness signature">':'<div class="report-signature-placeholder"></div>')+'<div class="report-signature-name">'+esc(x.witness||'')+(x.witnessEmployeeNumber?' · Employee #'+esc(x.witnessEmployeeNumber):'')+'</div></div></div></section>';
  };
- const sourceDoc=(r.supportingDocuments||[])[0];
+ const sourceDoc=[...(r.supportingDocuments||[])].reverse().find(d=>Array.isArray(d.administrationRows))||(r.supportingDocuments||[]).find(d=>!d.auditReceipt);
  return '<div class="report-sheet report-finalized">'+
  '<div class="report-toolbar"><button id="closeReport">Close</button><button id="previewPdfReport">Generate PDF Preview</button><button id="shareReport">Share PDF</button><button id="printReport" class="primary">Print / Save PDF</button></div>'+
  signatureStatus+
@@ -3516,7 +3595,7 @@ function reportHtml(r){
  '</div></section>'+
  '<section class="report-attestation"><h2>Final overall controlled-substance audit attestation</h2><p>'+esc(r.attestationText||FINAL_ATTESTATION).replace(/\n/g,'<br>')+'</p><div class="report-final-signature'+(r.isTest?' report-final-signature-explicit':'')+'"><div class="report-signature-label">FINAL CERTIFYING AUDITOR SIGNATURE</div>'+(r.isTest?'<div class="report-final-signature-capture">'+(r.attestationSignature?'<img src="'+r.attestationSignature+'" alt="Final certifying auditor signature">':'<div class="report-signature-placeholder"></div>')+'</div>':(r.attestationSignature?'<img src="'+r.attestationSignature+'" alt="Final certifying auditor signature">':''))+'<div class="report-signature-name">'+esc(r.attestationName||'')+(r.attestationEmployeeNumber?' · Employee #'+esc(r.attestationEmployeeNumber):'')+'</div></div></section>'+
  (Array.isArray(r.incidents)&&r.incidents.length?'<section class="report-incidents"><h2>Discrepancies / incidents</h2>'+r.incidents.map(x=>'<div class="report-amendment-row"><b>'+esc(x.sourceLocation||'Unknown source')+'</b> · '+esc((x.items||[]).map(i=>i.medication+' × '+i.quantity).join(', '))+' · '+esc(x.explanation||'')+(x.memoDescription?' · Memo description: '+esc(x.memoDescription):'')+(x.supportingDocument?.name?' · Memo: '+esc(x.supportingDocument.name):'')+'</div>').join('')+'</section>':'')+
- '<section class="report-notes"><h2>Audit notes</h2><p class="audit-notes-text">'+esc(r.notes||'').replace(/\n/g,'<br>')+'</p>'+(r.usageSummary?'<div class="report-usage-summary">'+esc(r.usageSummary||'').replace(/\n/g,'<br>')+'</div>':'')+'</section>'+
+ '<section class="report-notes"><h2>Audit notes</h2><p class="audit-notes-text">'+esc(reportAuditNotes(r)).replace(/\n/g,'<br>')+'</p>'+(r.usageSummary?'<div class="report-usage-summary">'+esc(r.usageSummary||'').replace(/\n/g,'<br>')+'</div>':'')+'</section>'+
  '<footer class="report-footer">Finalized inventory snapshot'+(recordNo?' · Record #'+esc(recordNo):'')+'</footer>'+
  '</div>';
 }
@@ -3960,7 +4039,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  if(active?.auditId){await put('meta',{id:'activeAudit',auditId:'',updatedAt:nowISO()});activeAuditId=null;await renderAudits()}
  if('serviceWorker'in navigator){
   try{
-    const reg=await navigator.serviceWorker.register('./sw.js?v=20261213-263',{updateViaCache:'none'});
+    const reg=await navigator.serviceWorker.register('./sw.js?v=20261214-264',{updateViaCache:'none'});
     await reg.update();
     let reloading=false;
     navigator.serviceWorker.addEventListener('controllerchange',()=>{
