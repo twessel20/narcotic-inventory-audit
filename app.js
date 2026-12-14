@@ -2216,7 +2216,7 @@ function annualSummaryHtml(year,reports){
  const providerCount=new Set(adminRows.map(x=>String(x.provider||'').trim()).filter(Boolean)).size;
 
  return '<div class="report-sheet report-finalized annual-report">'+
- '<div class="report-toolbar"><button id="closeReport">Close</button><button id="previewPdfReport">Generate PDF Preview</button><button id="shareReport">Share PDF</button><button id="printReport" class="primary">Print / Save PDF</button></div>'+
+ '<div class="report-toolbar"><button id="closeReport">Close</button><button id="previewPdfReport">Generate PDF Preview</button><button id="shareReport">Share PDF</button><button id="printReport" class="primary">Download PDF</button></div>'+
  '<section class="report-cover-page annual-cover">'+
  '<div class="report-cover-brand"><img src="gfd-patch.png" alt="Gladstone Fire Department patch"><div class="report-cover-dept">GLADSTONE FIRE DEPARTMENT</div></div>'+
  '<div class="report-cover-main"><div class="report-cover-kicker">YEAR-END CONTROLLED-SUBSTANCE REVIEW</div><h1>Narcotic Inventory / Audit<br>Annual Summary</h1><div class="report-cover-month">'+year+'</div></div>'+
@@ -2316,7 +2316,7 @@ function monthlySummaryHtml(key,report,multipleCount=1){
    '<tr><td>'+esc(x.location||'—')+'</td><td>'+esc(x.medication||'—')+'</td><td>'+esc(x.from??'—')+' → '+esc(x.to??'—')+'</td><td>'+esc(x.reason||'—')+'</td></tr>').join('');
  const auditor=report.attestationName||report.auditorName||'—';
  return '<div class="report-sheet report-finalized annual-report monthly-summary-report">'+
- '<div class="report-toolbar"><button id="closeReport">Close</button><button id="previewPdfReport">Generate PDF Preview</button><button id="shareReport">Share PDF</button><button id="printReport" class="primary">Print / Save PDF</button></div>'+
+ '<div class="report-toolbar"><button id="closeReport">Close</button><button id="previewPdfReport">Generate PDF Preview</button><button id="shareReport">Share PDF</button><button id="printReport" class="primary">Download PDF</button></div>'+
  '<section class="report-cover-page annual-cover">'+
  '<div class="report-cover-brand"><img src="gfd-patch.png" alt="Gladstone Fire Department patch"><div class="report-cover-dept">GLADSTONE FIRE DEPARTMENT</div></div>'+
  '<div class="report-cover-main"><div class="report-cover-kicker">MONTHLY CONTROLLED-SUBSTANCE REVIEW</div><h1>Narcotic Inventory / Audit<br>Monthly Summary</h1><div class="report-cover-month">'+esc(title)+'</div></div>'+
@@ -2375,7 +2375,7 @@ async function showSignedMonthlyReport(month,year){
  if(close)close.onclick=()=>d.close();
  if(pdfPreview)pdfPreview.onclick=()=>previewRenderedReportPdf(preview,title);
  if(share)share.onclick=()=>shareRenderedReport(preview,title);
- if(print)print.onclick=()=>shareRenderedReport(preview,title);
+ if(print)print.onclick=()=>downloadReportPdf(preview,title,print);
  d.onclose=()=>{document.body.classList.remove('report-open');preview.innerHTML='';setTimeout(refreshAll,0)};
 }
 
@@ -2393,7 +2393,7 @@ async function showAnnualReport(year){
  if(close)close.onclick=()=>d.close();
  if(pdfPreview)pdfPreview.onclick=()=>previewRenderedReportPdf(preview,title);
  if(share)share.onclick=()=>shareRenderedReport(preview,title);
- if(print)print.onclick=()=>shareRenderedReport(preview,title);
+ if(print)print.onclick=()=>downloadReportPdf(preview,title,print);
  d.onclose=()=>{document.body.classList.remove('report-open');preview.innerHTML='';setTimeout(refreshAll,0)};
 }
 
@@ -2440,7 +2440,7 @@ async function showPeriodUsage(start,end,label,providerOnly=false){
  document.getElementById('closeReport').onclick=()=>d.close();
  document.getElementById('previewPdfReport').onclick=()=>previewRenderedReportPdf(preview,title);
  document.getElementById('shareReport').onclick=()=>shareRenderedReport(preview,title);
- document.getElementById('printReport').onclick=()=>shareRenderedReport(preview,title);
+ document.getElementById('printReport').onclick=e=>downloadReportPdf(preview,title,e.currentTarget);
  d.onclose=()=>{document.body.classList.remove('report-open');preview.innerHTML='';setTimeout(refreshAll,0)};
 }
 
@@ -3110,6 +3110,12 @@ async function previewRenderedReportPdf(preview,title){
    const shareBtn=document.getElementById('savePdfPreview');
    if(!d||!frame||!pages)throw new Error('PDF preview window is unavailable.');
    if(name)name.textContent=result.safeName+'.pdf';
+   const downloadBtn=document.getElementById('downloadPreviewPdf');
+   if(downloadBtn)downloadBtn.onclick=()=>{
+     const link=document.createElement('a');
+     link.href=url;link.download=result.file.name;
+     downloadBtn.parentElement.appendChild(link);link.click();link.remove();
+   };
    // Always expose the actual generated file as a fallback. A PDF can be
    // valid even when a device's inline browser viewer refuses to display it.
    url=URL.createObjectURL(result.blob);
@@ -3194,6 +3200,46 @@ async function previewRenderedReportPdf(preview,title){
    if(btn){btn.disabled=false;btn.textContent=original;}
  }
 }
+async function downloadReportPdf(preview,title,button){
+ if(button.disabled)return;
+ const label=button.textContent;
+ const dialog=preview.closest('dialog');
+ const preventClose=e=>e.preventDefault();
+ const controls=[...preview.querySelectorAll('.report-toolbar button:not(:disabled)')];
+ controls.forEach(b=>b.disabled=true);
+ dialog?.addEventListener('cancel',preventClose);
+ try{
+   const suggestedName=title.replace(/[\\/:*?"<>|]/g,'-').trim()+'.pdf';
+   let handle;
+   if(typeof window.showSaveFilePicker==='function'){
+     try{
+       handle=await window.showSaveFilePicker({suggestedName,types:[{description:'PDF report',accept:{'application/pdf':['.pdf']}}]});
+     }catch(err){
+       if(err.name!=='SecurityError'&&err.name!=='NotAllowedError')throw err;
+     }
+   }
+   button.textContent='Preparing PDF…';
+   const result=await generateRenderedReportPdf(preview,title);
+   if(!result.blob?.size)throw new Error('No PDF was generated.');
+   if(handle){
+     const stream=await handle.createWritable();
+     try{await stream.write(result.blob);await stream.close()}
+     catch(err){try{await stream.abort()}catch{}throw err}
+   }else{
+     const link=document.createElement('a');
+     link.href=URL.createObjectURL(result.blob);
+     link.download=result.file.name;
+     button.parentElement.appendChild(link);
+     try{link.click()}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),60000)}
+   }
+ }catch(err){
+   if(err.name!=='AbortError')alert('Could not save the PDF: '+(err.message||'Please try again.'));
+ }finally{
+   button.textContent=label;
+   controls.forEach(b=>b.disabled=false);
+   dialog?.removeEventListener('cancel',preventClose);
+ }
+}
 async function shareRenderedReport(preview,title='Narcotic Inventory Audit Report'){
  const shareBtn=document.getElementById('shareReport');
  const originalLabel=shareBtn?.textContent||'Share PDF';
@@ -3224,6 +3270,7 @@ async function showTestReport(){
  d.showModal();document.body.classList.add('report-open');
  try{
    preview.innerHTML=reportHtml(r);
+   preview._packetSupportingDocuments=[];
    const sheet=preview.querySelector('.report-sheet');
    if(sheet)sheet.insertAdjacentHTML('afterbegin','<div class="test-report-banner">TEST REPORT · SYNTHETIC DATA · NOT AN OFFICIAL CONTROLLED-SUBSTANCE RECORD</div>');
    const close=document.getElementById('closeReport'),pdfPreview=document.getElementById('previewPdfReport'),share=document.getElementById('shareReport'),print=document.getElementById('printReport');
@@ -3231,7 +3278,7 @@ async function showTestReport(){
    if(close)close.onclick=()=>d.close();
    if(pdfPreview)pdfPreview.onclick=()=>previewRenderedReportPdf(preview,shareTitle);
    if(share)share.onclick=()=>shareRenderedReport(preview,shareTitle);
-   if(print)print.onclick=()=>shareRenderedReport(preview,shareTitle);
+   if(print)print.onclick=()=>downloadReportPdf(preview,shareTitle,print);
  }catch(err){
    preview.innerHTML='<div class="report-loading"><b>Unable to render the test report.</b><br><span>'+esc(err?.message||String(err))+'</span></div>';
    console.error(err);
@@ -3256,7 +3303,7 @@ async function showReport(id){
    if(close)close.onclick=()=>d.close();
    if(pdfPreview)pdfPreview.onclick=()=>previewRenderedReportPdf(preview,shareTitle);
    if(share)share.onclick=()=>shareRenderedReport(preview,shareTitle);
-   if(print)print.onclick=()=>shareRenderedReport(preview,shareTitle);
+   if(print)print.onclick=()=>downloadReportPdf(preview,shareTitle,print);
    requestAnimationFrame(()=>{d.scrollTop=0;preview.scrollTop=0});
  }catch(err){
    preview.innerHTML='<div class="report-loading">Unable to render this report. Close and try again.</div>';
@@ -3548,7 +3595,7 @@ function reportHtml(r){
  };
  const sourceDoc=[...(r.supportingDocuments||[])].reverse().find(d=>Array.isArray(d.administrationRows))||(r.supportingDocuments||[]).find(d=>!d.auditReceipt);
  return '<div class="report-sheet report-finalized">'+
- '<div class="report-toolbar"><button id="closeReport">Close</button><button id="previewPdfReport">Generate PDF Preview</button><button id="shareReport">Share PDF</button><button id="printReport" class="primary">Print / Save PDF</button></div>'+
+ '<div class="report-toolbar"><button id="closeReport">Close</button><button id="previewPdfReport">Generate PDF Preview</button><button id="shareReport">Share PDF</button><button id="printReport" class="primary">Download PDF</button></div>'+
  signatureStatus+
  ((r.isTest||!r.legacyRecordNumber)?newReportFrontMatterHtml(r):'')+
  '<header class="report-top"><img src="'+logo+'" alt="Gladstone Fire Department patch"><div><div class="report-kicker">FINALIZED MONTHLY RECORD</div><h1>Gladstone Fire Department Narcotic<br>Inventory / Audit Form</h1></div></header>'+
@@ -4039,7 +4086,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  if(active?.auditId){await put('meta',{id:'activeAudit',auditId:'',updatedAt:nowISO()});activeAuditId=null;await renderAudits()}
  if('serviceWorker'in navigator){
   try{
-    const reg=await navigator.serviceWorker.register('./sw.js?v=20261214-264',{updateViaCache:'none'});
+    const reg=await navigator.serviceWorker.register('./sw.js?v=20261214-265',{updateViaCache:'none'});
     await reg.update();
     let reloading=false;
     navigator.serviceWorker.addEventListener('controllerchange',()=>{
