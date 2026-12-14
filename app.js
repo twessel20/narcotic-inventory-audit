@@ -434,8 +434,9 @@ function trackedInventoryLots(audit,transactions,cutoff=-Infinity){
 function renderExpirationTracker(lots,balances,auditDate){
  const host=document.getElementById('expirationTracker');
  if(!host)return;
- const expanded=host.querySelector('details')?.open;
+
  const today=Date.parse(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Chicago'}).format(new Date()));
+ host.dataset.asOf=String(today);
  const groups=new Map(),tracked=new Map(),counts=[0,0,0,0];
  const amount=n=>n+' vial'+(n===1?'':'s');
  for(const {loc,med,lot,expiration,qty} of lots){
@@ -456,23 +457,67 @@ function renderExpirationTracker(lots,balances,auditDate){
    const delta=Number(balances[loc]?.[med]||0)-(tracked.get(JSON.stringify([loc,med]))||0);
    if(delta)gaps.push(esc(loc)+' · '+esc(med)+' · '+(delta>0?amount(delta)+' missing lot or date':'lot count exceeds balance by '+(-delta)));
  }
- const urgent=[],later=[];
  const rows=[...groups.values()].map(g=>({...g,dates:[...g.dates.values()].sort((a,b)=>a.days-b.days)})).sort((a,b)=>a.dates[0].days-b.dates[0].days);
- for(const {med,lot,total,dates} of rows){
-   const conflict=dates.length>1;
-   const lines=dates.map(({expiration,days,places})=>{
+ const line=({expiration,days,places})=>{
      const label=days<0?(-days)+' day'+(days===-1?'':'s')+' overdue':days===0?'Due today':days+' day'+(days===1?'':'s')+' left';
      const locations=[...places].sort(([a],[b])=>a.localeCompare(b)).map(([loc,n])=>'<span>'+esc(loc)+' <b>× '+n+'</b></span>').join('');
      return '<div class="et-line"><div class="et-places">'+locations+'</div><time datetime="'+esc(expiration)+'">'+esc(formatDisplayDate(expiration))+'</time><strong class="et-status et-'+(days<=0?'red':days<=30?'amber':'blue')+'">'+label+'</strong></div>';
-   }).join('');
-   (conflict||dates[0].days<=60?urgent:later).push('<li><div class="et-drug"><strong>'+medicationDisplayHtml(med)+'</strong><div>Lot '+esc(lot)+' · '+amount(total)+'</div>'+(conflict?'<b class="et-check">Verify conflicting dates</b>':'')+'</div><div>'+lines+'</div></li>');
+ };
+ const brief=document.getElementById('expiryBrief'),badge=document.getElementById('expiryBadge');
+ const labels=['Overdue','Due today','1–30 days','31–60 days','Beyond 60 days'];
+ const tone=i=>i<2?'red':i===2?'amber':'blue';
+ const bucket=d=>d<0?0:d===0?1:d<=30?2:d<=60?3:4;
+ const due=counts.reduce((a,b)=>a+b,0);
+ const issues=rows.filter(r=>r.dates.length>1).length+gaps.length;
+ const warning='<span class="et-check">Verify conflicting dates</span>';
+ badge.innerHTML=(due?'<span class="expiry-dot '+tone(counts.findIndex(Boolean))+'" aria-label="'+due+' vials overdue or due within 60 days">'+due+'</span>':'')+
+   (issues?'<span class="expiry-dot amber" aria-label="Inventory needs verification">!</span>':'');
+ badge.title=amount(due)+' overdue or due within 60 days'+(issues?' · Verify inventory':'');
+ const summaries=[];
+ for(const {med,lot,dates} of rows){
+   const conflict=dates.length>1;
+   if(!conflict&&dates[0].days>60)continue;
+   const locations=new Set(),byPeriod=[0,0,0,0,0];
+   for(const {days,places} of dates)for(const [loc,n] of places){
+     locations.add(loc);
+     byPeriod[bucket(days)]+=n;
+   }
+   const tags=byPeriod.map((n,i)=>n?'<span class="et-status et-'+tone(i)+'">'+n+' · '+labels[i]+'</span>':'').join('');
+   summaries.push('<details data-lot-key="'+esc(JSON.stringify([med,lot]))+'"><summary><span class="expiry-name"><b>'+esc(med)+'</b><small>'+[...locations].sort().map(x=>esc(x)).join(', ')+' · Lot '+esc(lot)+'</small>'+(conflict?warning:'')+'</span><span class="expiry-tags">'+tags+'</span></summary>'+dates.map(d=>line(d)).join('')+'</details>');
  }
- const list=items=>'<ul class="et-list">'+items.join('')+'</ul>';
- host.innerHTML='<div class="et-counts" aria-label="Active vials by expiration">'+['Overdue','Due today','1–30 days','31–60 days'].map((label,i)=>'<div class="'+(counts[i]?(i<2?'et-red':i===2?'et-amber':'et-blue'):'')+'"><b>'+counts[i]+'</b> '+label+'</div>').join('')+'</div>'+
- (gaps.length?'<div class="et-check">Verify inventory<br>'+gaps.join('<br>')+'</div>':'')+
- (urgent.length?list(urgent):'<p>'+(later.length?'No tracked vials due within 60 days or overdue.':'No dated active lots on file.')+'</p>')+
- (later.length?'<details'+(expanded?' open':'')+'><summary>Beyond 60 days · '+later.length+' lot'+(later.length===1?'':'s')+'</summary>'+list(later)+'</details>':'')+
- '<p class="meta">Active vials only · '+(auditDate?'Audit '+esc(auditDate)+' and later transactions':'Transactions only · No finalized audit')+' · Verify labels before use.</p>';
+ const opened=new Set([...brief.querySelectorAll('details[open]')].map(d=>d.dataset.lotKey));
+ brief.innerHTML=(gaps.length?'<p class="et-check">Incomplete lot counts · See details to verify</p>':'')+
+   (summaries.join('')||(rows.length?'<p>No tracked vials overdue or due within 60 days.</p>':'<p>No dated active lots on file.</p>'));
+ for(const d of brief.querySelectorAll('details'))d.open=opened.has(d.dataset.lotKey);
+ document.getElementById('expiryStats').innerHTML='<div class="et-counts" aria-label="All active locations">'+counts.map((n,i)=>'<div class="'+(n?'et-'+tone(i):'')+'"><b>'+n+'</b> '+labels[i]+'</div>').join('')+'</div>'+
+   '<p class="meta">All active locations · '+(auditDate?'Audit '+esc(auditDate)+' and later transactions':'No finalized audit on file')+' · Central time · Verify labels before use.</p>'+
+   (gaps.length?'<div class="et-check">Verify inventory across all locations<br>'+gaps.join('<br>')+'</div>':'');
+ const query=document.getElementById('expiryQuery'),loc=document.getElementById('expiryLocation'),period=document.getElementById('expiryPeriod');
+ function filterLots(){
+   const search=query.value.trim().toLowerCase(),items=[];
+   let quantity=0;
+   for(const {med,lot,dates} of rows){
+     const conflict=dates.length>1;
+     if(!(med+' '+lot).toLowerCase().includes(search)||period.value==='conflict'&&!conflict)continue;
+     const lines=[];
+     let subtotal=0;
+     for(const d of dates){
+       if(period.value&&period.value!=='conflict'&&bucket(d.days)!==Number(period.value))continue;
+       const places=new Map([...d.places].filter(([name])=>!loc.value||loc.value===name));
+       if(!places.size)continue;
+       for(const n of places.values())subtotal+=n;
+       lines.push(line({...d,places}));
+     }
+     if(!lines.length)continue;
+     quantity+=subtotal;
+     items.push('<li><div class="et-drug"><strong>'+medicationDisplayHtml(med)+'</strong><div>Lot '+esc(lot)+' · '+amount(subtotal)+'</div>'+(conflict?warning:'')+'</div><div>'+lines.join('')+'</div></li>');
+   }
+   document.getElementById('expiryResult').textContent=amount(quantity)+' shown · '+items.length+' lot'+(items.length===1?'':'s');
+   host.innerHTML=items.length?'<ul class="et-list">'+items.join('')+'</ul>':'<p>'+(rows.length?'No matching lots.':'No dated active lots on file.')+'</p>';
+ }
+ query.oninput=loc.onchange=period.onchange=filterLots;
+ document.getElementById('resetExpiry').onclick=()=>{query.value=loc.value=period.value='';filterLots()};
+ filterLots();
 }
 async function renderInventory(){
  const grid=document.getElementById('inventoryGrid'),totals=document.getElementById('activeTotals');
@@ -487,12 +532,16 @@ async function renderInventory(){
    :'No finalized physical audit is on file. Displayed balances reflect recorded inventory data only and should not be interpreted as a verified physical count.';
  const totalBasis=document.getElementById('inventoryBalanceAsOf');
  if(totalBasis)totalBasis.textContent=basisText;
- grid.innerHTML=LOCS.map(loc=>'<div class="location-card"><h3><span>'+loc+'</span><span class="pill '+(loc==='Expired'?'expired':'')+'">'+(loc==='Expired'?'Segregated':'Active')+'</span></h3><div class="location-card-meta">'+esc(lastAuditDate?'Last physical audit: '+lastAuditDate:'No finalized physical audit on file')+'</div>'+MEDS.map(m=>'<div class="med-row"><span>'+medicationDisplayHtml(m)+'</span><strong>'+b[loc][m]+'</strong></div>').join('')+'</div>').join('');
- const activeLocations=['Medic 1','Medic 2','Medic 3','Safe'];
+ const openedLocations=new Set([...grid.querySelectorAll('details[open]')].map(d=>d.dataset.location));
+ grid.innerHTML=LOCS.map(loc=>{
+   const sum=MEDS.reduce((n,m)=>n+Number(b[loc][m]),0);
+   return '<details class="location-card" data-location="'+esc(loc)+'"'+(openedLocations.has(loc)?' open':'')+'><summary>'+esc(loc)+' <small>'+(loc==='Expired'?'Segregated · ':'')+sum+'</small></summary>'+
+     MEDS.map(m=>'<div class="med-row"><span>'+medicationDisplayHtml(m)+'</span><strong>'+b[loc][m]+'</strong></div>').join('')+'</details>';
+ }).join('');
+ const activeLocations=LOCS.filter(l=>l!=='Expired');
  const activeSum=activeLocations.reduce((n,l)=>n+MEDS.reduce((m,med)=>m+Number(b[l]?.[med]||0),0),0);
- const expiredSum=MEDS.reduce((n,med)=>n+Number(b['Expired']?.[med]||0),0);
- totals.innerHTML='<div class="physical-vial-tally dashboard-tally"><div><span>ACTIVE VIALS</span><strong>'+activeSum+'</strong><small>Medic 1 + Medic 2 + Medic 3 + Safe</small></div><div><span>EXPIRED VIALS</span><strong>'+expiredSum+'</strong><small>Expired location only</small></div></div>'+
- MEDS.map(m=>{const t=activeLocations.reduce((a,l)=>a+b[l][m],0);return '<div class="total-row"><div><b>'+medicationDisplayHtml(m)+'</b><small>Medic 1 + Medic 2 + Medic 3 + Safe</small></div><strong>'+t+'</strong></div>'}).join('');
+ totals.innerHTML='<div class="stock-number"><strong>'+activeSum+'</strong> active vials</div>'+
+ MEDS.map(m=>{const t=activeLocations.reduce((a,l)=>a+Number(b[l][m]),0);return '<div class="total-row"><b>'+medicationDisplayHtml(m)+'</b><strong>'+t+'</strong></div>'}).join('');
 }
 
 async function renderActivity(){
@@ -3800,6 +3849,20 @@ function fillSelects(){
  });
 }
 function bind(){
+ const selector=document.getElementById('expiryLocation');
+ function checkExpirationDay(){
+   if(document.hidden)return;
+   const asOf=document.getElementById('expirationTracker').dataset.asOf;
+   if(asOf&&Number(asOf)!==Date.parse(new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Chicago'}).format(new Date())))renderInventory();
+ }
+ document.addEventListener('visibilitychange',checkExpirationDay);
+ setInterval(checkExpirationDay,60000);
+ for(const loc of LOCS)if(loc!=='Expired')selector.add(new Option(loc,loc));
+ document.getElementById('openExpirations').onclick=()=>{
+   document.getElementById('resetExpiry').click();
+   document.querySelector('.tabs button[data-tab="expirations"]').click();
+   window.scrollTo(0,0);
+ };
  document.querySelectorAll('.tabs button').forEach(b=>b.onclick=async()=>{
    const leavingOpenAudit=activeAuditId&&document.getElementById('auditMonth')&&b.dataset.tab!=='audit';
    if(leavingOpenAudit){
@@ -3811,6 +3874,7 @@ function bind(){
    document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('active',x===b));
    document.querySelectorAll('.tab-panel').forEach(x=>x.classList.toggle('active',x.id===b.dataset.tab));
    if(b.dataset.tab==='audit'&&!activeAuditId)await renderAudits();
+   if(['expirations','inventory'].includes(b.dataset.tab))await renderInventory();
    if(b.dataset.tab==='reports')await renderReports();
  });
  const txTypeSelect=document.querySelector('#txForm select[name=type]');
@@ -4118,7 +4182,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
  if(active?.auditId){await put('meta',{id:'activeAudit',auditId:'',updatedAt:nowISO()});activeAuditId=null;await renderAudits()}
  if('serviceWorker'in navigator){
   try{
-    const reg=await navigator.serviceWorker.register('./sw.js?v=20261214-266',{updateViaCache:'none'});
+    const reg=await navigator.serviceWorker.register('./sw.js?v=20261214-267',{updateViaCache:'none'});
     await reg.update();
     let reloading=false;
     navigator.serviceWorker.addEventListener('controllerchange',()=>{
